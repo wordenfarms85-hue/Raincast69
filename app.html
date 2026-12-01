@@ -3301,7 +3301,7 @@ function ensureMap() {
       opacity: 0.8,
       attribution: 'NASA GIBS / VIIRS NDVI',
       maxNativeZoom: 8,
-      maxZoom: 18,
+      maxZoom: 12,
       tileSize: 256
     });
   }
@@ -3312,7 +3312,10 @@ function ensureMap() {
     if (!leafletMap) return;
     if (!window.ndviOn) {
       window.ndviLayer = buildNDVILayer();
+      // Satellite pixels are ~500m: zoom out so the tile is not stretched past what mobile browsers can draw
+      if (leafletMap.getZoom() > 11) leafletMap.setZoom(10);
       window.ndviLayer.addTo(leafletMap);
+      setStatus('NDVI on: NASA VIIRS 8-day composite, ~500m. Zoom out to see regional crop health.', 'ok');
       window.ndviOn = true;
       btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3';
       btn.textContent = '\ud83c\udf3f NDVI ON';
