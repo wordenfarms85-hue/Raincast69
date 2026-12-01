@@ -395,9 +395,11 @@ td:first-child { text-align: left; color: #7ab8d4; }
     <span>FIELD MAP — TAP TO ADD FIELD PIN</span>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
       <button id="qpeToggleBtn" onclick="toggleQPE()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127783; QPE OFF</button>
+      <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ndviSharpen"><feConvolveMatrix order="3" kernelMatrix="0 -1 0 -1 5 -1 0 -1 0" preserveAlpha="true"/></filter></svg>
       <button id="ndviToggleBtn" onclick="toggleNDVI()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127807; NDVI OFF</button>
-      <button id="naipBtn" onclick="toggleNAIP()" title="1 m aerial NDVI (USDA NAIP), zoom 12+" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#128752; HI-RES 1m OFF</button>
+      <button id="naipBtn" onclick="toggleNAIP()" title="1 m aerial NDVI from USDA NAIP, zoom 12+. NOT current: a summer snapshot from the last flight (every 2-3 years)." style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#128752; 1m AERIAL &middot; OLD</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
+      <button id="ndviSharpBtn" onclick="toggleSharpen()" title="Smooths and sharpens the 10m image to look like ~3m. AI-style enhancement, NOT measured data." style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10024; SHARPEN OFF</button>
       <button id="ndviIndexBtn" onclick="toggleNDVIIndex()" title="Switch index: NDVI or SAVI" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">NDVI</button>
       <button id="ndviPrev" onclick="stepNDVIDate(-1)" title="Older week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 7px;cursor:pointer;">&#9664;</button><select id="ndviDate" onchange="setNDVIDate(this.value)" title="Imagery week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;cursor:pointer;max-width:170px;"></select><button id="ndviNext" onclick="stepNDVIDate(1)" title="Newer week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 7px;cursor:pointer;">&#9654;</button>
       <select id="qpeWindow" onchange="updateQPELayer()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;cursor:pointer;display:none;">
@@ -3357,12 +3359,13 @@ function ensureMap() {
     // SAVI = (NIR-Red)/(NIR+Red+L)*(1+L), L=0.5; L is 5000 in raw DN units, less the -1000 BOA offset on both bands
     var expr = encodeURIComponent(savi ? '((B08-B04)/(B08+B04+3000))*1.5' : '(B08-B04)/(B08+B04)');
     var rescale = savi ? '-0.1,0.7' : '-0.2,0.8';
+    var sharp = !!window.sharpenOn;
     return L.tileLayer('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + searchId
       + '/tiles/WebMercatorQuad/{z}/{x}/{y}@1x.png?collection=sentinel-2-l2a&assets=B04&assets=B08&expression=' + expr
-      + '&asset_as_band=true&rescale=' + rescale + '&colormap_name=rdylgn&pixel_selection=first', {
+      + '&asset_as_band=true&rescale=' + rescale + '&colormap_name=rdylgn&pixel_selection=first' + (sharp ? '&resampling=cubic' : ''), {
       minZoom: 11,
-      maxNativeZoom: 15,
-      maxZoom: 18,
+      maxNativeZoom: sharp ? 17 : 15,
+      maxZoom: sharp ? 19 : 18,
       opacity: 0.8,
       tileSize: 256,
       attribution: 'Sentinel-2 / ESA via Microsoft Planetary Computer'
@@ -3430,6 +3433,21 @@ function ensureMap() {
     });
   };
 
+  window.sharpenOn = false;
+  window.toggleSharpen = function() {
+    window.sharpenOn = !window.sharpenOn;
+    var sb = document.getElementById('ndviSharpBtn');
+    if (sb) { sb.textContent = window.sharpenOn ? '\u2728 SHARPEN ON' : '\u2728 SHARPEN OFF'; sb.style.color = window.sharpenOn ? '#00ffa3' : '#7ab8d4'; sb.style.borderColor = window.sharpenOn ? '#00ffa3' : '#2a5278'; }
+    if (window.ndviOn && window.ndviSearchId) {
+      if (window.ndviS2Layer) leafletMap.removeLayer(window.ndviS2Layer);
+      window.ndviS2Layer = buildSentinelLayer(window.ndviSearchId);
+      window.ndviS2Layer.addTo(leafletMap);
+      var sl = document.getElementById('ndviOpacity');
+      window.setNDVIStrength(sl ? sl.value : 80);
+    }
+    setStatus(window.sharpenOn ? 'Sharpen on: 10m image smoothed and sharpened to look like ~3m. Enhanced, NOT measured detail.' : 'Sharpen off: native 10m Sentinel-2.', 'ok');
+  };
+
   window.ndviIndex = 'ndvi';
   window.toggleNDVIIndex = function() {
     window.ndviIndex = window.ndviIndex === 'savi' ? 'ndvi' : 'savi';
@@ -3453,7 +3471,7 @@ function ensureMap() {
       if (!lyr) return;
       lyr.setOpacity(v / 100);
       var el = lyr.getContainer && lyr.getContainer();
-      if (el) el.style.filter = 'saturate(' + (1 + (v - 20) / 80).toFixed(2) + ')';
+      if (el) el.style.filter = 'saturate(' + (1 + (v - 20) / 80).toFixed(2) + ')' + (lyr === window.ndviS2Layer && window.sharpenOn ? ' url(#ndviSharpen)' : '');
     });
   };
 
@@ -3470,6 +3488,7 @@ function ensureMap() {
       btn.textContent = '🌿 NDVI ON';
       if (nsl) { nsl.style.display = 'inline-block'; window.setNDVIStrength(nsl.value); }
       var nib = document.getElementById('ndviIndexBtn'); if (nib) nib.style.display = 'inline-block';
+      var nsb = document.getElementById('ndviSharpBtn'); if (nsb) nsb.style.display = 'inline-block';
       ['ndviPrev','ndviDate','ndviNext'].forEach(function(id){ var e = document.getElementById(id); if (e) e.style.display = 'inline-block'; });
       setStatus('NDVI on: NASA 500m zoomed out. Loading Sentinel-2 10m for zoom 11 and closer...', 'ok');
       populateNDVIDates();
@@ -3492,6 +3511,7 @@ function ensureMap() {
       btn.textContent = '🌿 NDVI OFF';
       if (nsl && !window.naipOn) nsl.style.display = 'none';
       var nib2 = document.getElementById('ndviIndexBtn'); if (nib2) nib2.style.display = 'none';
+      var nsb2 = document.getElementById('ndviSharpBtn'); if (nsb2) nsb2.style.display = 'none';
       ['ndviPrev','ndviDate','ndviNext'].forEach(function(id){ var e = document.getElementById(id); if (e) e.style.display = 'none'; });
     }
   };
@@ -3507,13 +3527,13 @@ function ensureMap() {
       if (window.naipLayer) { leafletMap.removeLayer(window.naipLayer); window.naipLayer = null; }
       window.naipOn = false;
       btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278';
-      btn.textContent = '\ud83d\udef0 HI-RES 1m OFF';
+      btn.textContent = '\ud83d\udef0 1m AERIAL \u00b7 OLD';
       if (nsl && !window.ndviOn) nsl.style.display = 'none';
       return;
     }
     window.naipOn = true;
     btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3';
-    btn.textContent = '\ud83d\udef0 HI-RES 1m ON';
+    btn.textContent = '\ud83d\udef0 1m AERIAL \u00b7 OLD \u2713';
     if (nsl) { nsl.style.display = 'inline-block'; }
     setStatus('Loading 1m aerial NDVI (USDA NAIP)...', 'ok');
     try {
@@ -3536,7 +3556,7 @@ function ensureMap() {
       });
       window.naipLayer.addTo(leafletMap);
       window.setNDVIStrength(nsl ? nsl.value : 80);
-      setStatus('1m NAIP aerial NDVI from zoom 12 in. A summer snapshot from the latest flight (every 2-3 years), not live.', 'ok');
+      setStatus('1m NAIP aerial NDVI from zoom 12 in. NOT CURRENT: a summer snapshot from the last flight (every 2-3 years).', 'ok');
     } catch (e) {
       console.log('NAIP error:', e);
       setStatus('1m aerial NDVI unavailable right now.', '');
