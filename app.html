@@ -396,6 +396,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
     <div style="display:flex;align-items:center;gap:8px;">
       <button id="qpeToggleBtn" onclick="toggleQPE()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127783; QPE OFF</button>
       <button id="ndviToggleBtn" onclick="toggleNDVI()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127807; NDVI OFF</button>
+      <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
       <select id="qpeWindow" onchange="updateQPELayer()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;cursor:pointer;display:none;">
         <option value="1">1-HR</option>
         <option value="24" selected>24-HR</option>
@@ -3306,6 +3307,14 @@ function ensureMap() {
     });
   }
 
+  window.setNDVIStrength = function(v) {
+    v = parseInt(v) || 80;
+    if (!window.ndviLayer) return;
+    window.ndviLayer.setOpacity(v / 100);
+    var el = window.ndviLayer.getContainer && window.ndviLayer.getContainer();
+    if (el) el.style.filter = 'saturate(' + (1 + (v - 20) / 80).toFixed(2) + ')';
+  };
+
   window.toggleNDVI = function() {
     if (!isPro && !guestMode) { requirePro('NDVI Imagery'); return; }
     var btn = document.getElementById('ndviToggleBtn');
@@ -3316,12 +3325,16 @@ function ensureMap() {
       if (leafletMap.getZoom() > 11) leafletMap.setZoom(10);
       window.ndviLayer.addTo(leafletMap);
       setStatus('NDVI on: NASA VIIRS 8-day composite, ~500m. Zoom out to see regional crop health.', 'ok');
+      var nsl = document.getElementById('ndviOpacity');
+      if (nsl) { nsl.style.display = 'inline-block'; window.setNDVIStrength(nsl.value); }
       window.ndviOn = true;
       btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3';
       btn.textContent = '\ud83c\udf3f NDVI ON';
     } else {
       if (window.ndviLayer) leafletMap.removeLayer(window.ndviLayer);
       window.ndviOn = false;
+      var nsl2 = document.getElementById('ndviOpacity');
+      if (nsl2) nsl2.style.display = 'none';
       btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278';
       btn.textContent = '\ud83c\udf3f NDVI OFF';
     }
