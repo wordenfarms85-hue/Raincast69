@@ -397,6 +397,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
       <button id="qpeToggleBtn" onclick="toggleQPE()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127783; QPE OFF</button>
       <button id="ndviToggleBtn" onclick="toggleNDVI()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127807; NDVI OFF</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
+      <button id="ndviIndexBtn" onclick="toggleNDVIIndex()" title="Switch index: NDVI or SAVI" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">NDVI</button>
       <select id="qpeWindow" onchange="updateQPELayer()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;cursor:pointer;display:none;">
         <option value="1">1-HR</option>
         <option value="24" selected>24-HR</option>
@@ -3336,10 +3337,13 @@ function ensureMap() {
   }
 
   function buildSentinelLayer(searchId) {
-    var expr = encodeURIComponent('(B08-B04)/(B08+B04)');
+    var savi = window.ndviIndex === 'savi';
+    // SAVI = (NIR-Red)/(NIR+Red+L)*(1+L), L=0.5; L is 5000 in raw DN units, less the -1000 BOA offset on both bands
+    var expr = encodeURIComponent(savi ? '((B08-B04)/(B08+B04+3000))*1.5' : '(B08-B04)/(B08+B04)');
+    var rescale = savi ? '-0.1,0.7' : '-0.2,0.8';
     return L.tileLayer('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + searchId
       + '/tiles/WebMercatorQuad/{z}/{x}/{y}@1x.png?collection=sentinel-2-l2a&assets=B04&assets=B08&expression=' + expr
-      + '&asset_as_band=true&rescale=-0.2,0.8&colormap_name=rdylgn&pixel_selection=first', {
+      + '&asset_as_band=true&rescale=' + rescale + '&colormap_name=rdylgn&pixel_selection=first', {
       minZoom: 11,
       maxNativeZoom: 15,
       maxZoom: 18,
@@ -3348,6 +3352,23 @@ function ensureMap() {
       attribution: 'Sentinel-2 / ESA via Microsoft Planetary Computer'
     });
   }
+
+  window.ndviIndex = 'ndvi';
+  window.toggleNDVIIndex = function() {
+    window.ndviIndex = window.ndviIndex === 'savi' ? 'ndvi' : 'savi';
+    var ib = document.getElementById('ndviIndexBtn');
+    if (ib) ib.textContent = window.ndviIndex.toUpperCase();
+    if (window.ndviOn && window.ndviSearchId) {
+      if (window.ndviS2Layer) leafletMap.removeLayer(window.ndviS2Layer);
+      window.ndviS2Layer = buildSentinelLayer(window.ndviSearchId);
+      window.ndviS2Layer.addTo(leafletMap);
+      var sl = document.getElementById('ndviOpacity');
+      window.setNDVIStrength(sl ? sl.value : 80);
+    }
+    setStatus(window.ndviIndex === 'savi'
+      ? 'SAVI: soil-adjusted index, better on young or sparse crops. 10m from zoom 11 in (500m zoomed out stays NDVI).'
+      : 'NDVI: standard greenness index. 10m from zoom 11 in.', 'ok');
+  };
 
   window.setNDVIStrength = function(v) {
     v = parseInt(v) || 80;
@@ -3371,6 +3392,7 @@ function ensureMap() {
       btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3';
       btn.textContent = '🌿 NDVI ON';
       if (nsl) { nsl.style.display = 'inline-block'; window.setNDVIStrength(nsl.value); }
+      var nib = document.getElementById('ndviIndexBtn'); if (nib) nib.style.display = 'inline-block';
       setStatus('NDVI on: NASA 500m zoomed out. Loading Sentinel-2 10m for zoom 11 and closer...', 'ok');
       getSentinelSearchId().then(function(id) {
         if (!window.ndviOn) return;
@@ -3390,6 +3412,7 @@ function ensureMap() {
       btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278';
       btn.textContent = '🌿 NDVI OFF';
       if (nsl) nsl.style.display = 'none';
+      var nib2 = document.getElementById('ndviIndexBtn'); if (nib2) nib2.style.display = 'none';
     }
   };
 
