@@ -398,7 +398,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
       <button id="ndviToggleBtn" onclick="toggleNDVI()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127807; NDVI OFF</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
       <button id="ndviIndexBtn" onclick="toggleNDVIIndex()" title="Switch index: NDVI or SAVI" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">NDVI</button>
-      <select id="ndviDate" onchange="setNDVIDate(this.value)" title="Imagery month" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;cursor:pointer;"></select>
+      <button id="ndviPrev" onclick="stepNDVIDate(-1)" title="Older week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 7px;cursor:pointer;">&#9664;</button><select id="ndviDate" onchange="setNDVIDate(this.value)" title="Imagery week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;cursor:pointer;max-width:170px;"></select><button id="ndviNext" onclick="stepNDVIDate(1)" title="Newer week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 7px;cursor:pointer;">&#9654;</button>
       <select id="qpeWindow" onchange="updateQPELayer()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;cursor:pointer;display:none;">
         <option value="1">1-HR</option>
         <option value="24" selected>24-HR</option>
@@ -3328,8 +3328,11 @@ function ensureMap() {
       dtArgs = [{ op: '>=', args: [{ property: 'datetime' }, from] }];
     } else {
       var y = parseInt(key.slice(0, 4)), m = parseInt(key.slice(5, 7));
-      var start = new Date(Date.UTC(y, m - 1, 1)).toISOString().slice(0, 10) + 'T00:00:00Z';
-      var end = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10) + 'T00:00:00Z';
+      var s0, e0;
+      if (key.length === 10) { s0 = Date.UTC(y, m - 1, parseInt(key.slice(8, 10))); e0 = s0 + 7 * 86400000; }
+      else { s0 = Date.UTC(y, m - 1, 1); e0 = Date.UTC(y, m, 1); }
+      var start = new Date(s0).toISOString().slice(0, 10) + 'T00:00:00Z';
+      var end = new Date(e0).toISOString().slice(0, 10) + 'T00:00:00Z';
       dtArgs = [{ op: '>=', args: [{ property: 'datetime' }, start] }, { op: '<', args: [{ property: 'datetime' }, end] }];
     }
     var body = {
@@ -3371,10 +3374,23 @@ function ensureMap() {
     var mons = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
     sel.add(new Option('📅 LATEST', 'latest'));
     var now = new Date();
-    for (var i = 1; i <= 12; i++) { // last 12 full months (current month is covered by LATEST)
-      var dt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
-      var key = dt.getUTCFullYear() + '-' + ('0' + (dt.getUTCMonth() + 1)).slice(-2);
-      sel.add(new Option('📅 ' + mons[dt.getUTCMonth()] + ' ' + dt.getUTCFullYear(), key));
+    var today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    var dow = (new Date(today).getUTCDay() + 6) % 7; // days since Monday
+    var thisMonday = today - dow * 86400000;
+    var group = null, groupYear = null;
+    // 156 weekly windows (3 years) of completed weeks, newest first
+    for (var i = 1; i <= 156; i++) {
+      var d = new Date(thisMonday - 7 * i * 86400000);
+      var yr = d.getUTCFullYear();
+      if (yr !== groupYear) {
+        group = document.createElement('optgroup');
+        group.label = String(yr);
+        sel.appendChild(group);
+        groupYear = yr;
+      }
+      var key = yr + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2);
+      var opt = new Option('📅 WEEK OF ' + mons[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + yr, key);
+      group.appendChild(opt);
     }
     sel.value = window.ndviDate;
   }
@@ -3382,8 +3398,18 @@ function ensureMap() {
   function ndviDateLabel() {
     var sel = document.getElementById('ndviDate');
     if (window.ndviDate === 'latest') return 'Newest clear scene (last 45 days).';
-    return 'Newest clear scenes from ' + (sel && sel.selectedOptions[0] ? sel.selectedOptions[0].text : window.ndviDate) + '.';
+    var txt = sel && sel.selectedOptions[0] ? sel.selectedOptions[0].text.replace('📅 ', '') : window.ndviDate;
+    return 'Clear scenes from the ' + txt.toLowerCase() + ' (gaps = cloud or no pass).';
   }
+
+  window.stepNDVIDate = function(dir) {
+    var sel = document.getElementById('ndviDate');
+    if (!sel || !sel.options.length) return;
+    var i = sel.selectedIndex + (dir > 0 ? -1 : 1); // right = newer, left = older
+    if (i < 0 || i >= sel.options.length) return;
+    sel.selectedIndex = i;
+    window.setNDVIDate(sel.value);
+  };
 
   window.setNDVIDate = function(val) {
     window.ndviDate = val || 'latest';
@@ -3443,7 +3469,7 @@ function ensureMap() {
       btn.textContent = '🌿 NDVI ON';
       if (nsl) { nsl.style.display = 'inline-block'; window.setNDVIStrength(nsl.value); }
       var nib = document.getElementById('ndviIndexBtn'); if (nib) nib.style.display = 'inline-block';
-      var ndt = document.getElementById('ndviDate'); if (ndt) ndt.style.display = 'inline-block';
+      ['ndviPrev','ndviDate','ndviNext'].forEach(function(id){ var e = document.getElementById(id); if (e) e.style.display = 'inline-block'; });
       setStatus('NDVI on: NASA 500m zoomed out. Loading Sentinel-2 10m for zoom 11 and closer...', 'ok');
       populateNDVIDates();
       getSentinelSearchId(window.ndviDate).then(function(id) {
@@ -3465,7 +3491,7 @@ function ensureMap() {
       btn.textContent = '🌿 NDVI OFF';
       if (nsl) nsl.style.display = 'none';
       var nib2 = document.getElementById('ndviIndexBtn'); if (nib2) nib2.style.display = 'none';
-      var ndt2 = document.getElementById('ndviDate'); if (ndt2) ndt2.style.display = 'none';
+      ['ndviPrev','ndviDate','ndviNext'].forEach(function(id){ var e = document.getElementById(id); if (e) e.style.display = 'none'; });
     }
   };
 
