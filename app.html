@@ -3302,41 +3302,94 @@ function ensureMap() {
       opacity: 0.8,
       attribution: 'NASA GIBS / VIIRS NDVI',
       maxNativeZoom: 8,
-      maxZoom: 12,
+      maxZoom: 10,
       tileSize: 256
+    });
+  }
+
+  // Sentinel-2 L2A NDVI, 10 m, via Microsoft Planetary Computer (free, no key).
+  // A registered mosaic search stacks the newest scenes with <30% cloud from the last 45 days.
+  window.ndviS2Layer = null;
+  window.ndviSearchId = null;
+  window.ndviSearchTime = 0;
+
+  async function getSentinelSearchId() {
+    if (window.ndviSearchId && (Date.now() - window.ndviSearchTime) < 6 * 3600 * 1000) return window.ndviSearchId;
+    var from = new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10) + 'T00:00:00Z';
+    var body = {
+      collections: ['sentinel-2-l2a'],
+      'filter-lang': 'cql2-json',
+      filter: { op: 'and', args: [
+        { op: '<', args: [{ property: 'eo:cloud_cover' }, 30] },
+        { op: '>=', args: [{ property: 'datetime' }, from] }
+      ] },
+      sortby: [{ field: 'datetime', direction: 'desc' }]
+    };
+    var r = await fetch('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    var d = await r.json();
+    if (!d.searchid) throw new Error('Sentinel search registration failed');
+    window.ndviSearchId = d.searchid;
+    window.ndviSearchTime = Date.now();
+    return d.searchid;
+  }
+
+  function buildSentinelLayer(searchId) {
+    var expr = encodeURIComponent('(B08-B04)/(B08+B04)');
+    return L.tileLayer('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + searchId
+      + '/tiles/WebMercatorQuad/{z}/{x}/{y}@1x.png?collection=sentinel-2-l2a&assets=B04&assets=B08&expression=' + expr
+      + '&asset_as_band=true&rescale=-0.2,0.8&colormap_name=rdylgn&pixel_selection=first', {
+      minZoom: 11,
+      maxNativeZoom: 15,
+      maxZoom: 18,
+      opacity: 0.8,
+      tileSize: 256,
+      attribution: 'Sentinel-2 / ESA via Microsoft Planetary Computer'
     });
   }
 
   window.setNDVIStrength = function(v) {
     v = parseInt(v) || 80;
-    if (!window.ndviLayer) return;
-    window.ndviLayer.setOpacity(v / 100);
-    var el = window.ndviLayer.getContainer && window.ndviLayer.getContainer();
-    if (el) el.style.filter = 'saturate(' + (1 + (v - 20) / 80).toFixed(2) + ')';
+    [window.ndviLayer, window.ndviS2Layer].forEach(function(lyr) {
+      if (!lyr) return;
+      lyr.setOpacity(v / 100);
+      var el = lyr.getContainer && lyr.getContainer();
+      if (el) el.style.filter = 'saturate(' + (1 + (v - 20) / 80).toFixed(2) + ')';
+    });
   };
 
   window.toggleNDVI = function() {
     if (!isPro && !guestMode) { requirePro('NDVI Imagery'); return; }
     var btn = document.getElementById('ndviToggleBtn');
+    var nsl = document.getElementById('ndviOpacity');
     if (!leafletMap) return;
     if (!window.ndviOn) {
       window.ndviLayer = buildNDVILayer();
-      // Satellite pixels are ~500m: zoom out so the tile is not stretched past what mobile browsers can draw
-      if (leafletMap.getZoom() > 11) leafletMap.setZoom(10);
       window.ndviLayer.addTo(leafletMap);
-      setStatus('NDVI on: NASA VIIRS 8-day composite, ~500m. Zoom out to see regional crop health.', 'ok');
-      var nsl = document.getElementById('ndviOpacity');
-      if (nsl) { nsl.style.display = 'inline-block'; window.setNDVIStrength(nsl.value); }
       window.ndviOn = true;
       btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3';
-      btn.textContent = '\ud83c\udf3f NDVI ON';
+      btn.textContent = '🌿 NDVI ON';
+      if (nsl) { nsl.style.display = 'inline-block'; window.setNDVIStrength(nsl.value); }
+      setStatus('NDVI on: NASA 500m zoomed out. Loading Sentinel-2 10m for zoom 11 and closer...', 'ok');
+      getSentinelSearchId().then(function(id) {
+        if (!window.ndviOn) return;
+        if (window.ndviS2Layer) leafletMap.removeLayer(window.ndviS2Layer);
+        window.ndviS2Layer = buildSentinelLayer(id);
+        window.ndviS2Layer.addTo(leafletMap);
+        window.setNDVIStrength(nsl ? nsl.value : 80);
+        setStatus('NDVI on: Sentinel-2 10m from zoom 11 in, NASA 500m zoomed out. Newest clear scene (last 45 days).', 'ok');
+      }).catch(function(e) {
+        console.log('Sentinel NDVI error:', e);
+        setStatus('10m NDVI unavailable right now. Showing NASA 500m.', '');
+      });
     } else {
       if (window.ndviLayer) leafletMap.removeLayer(window.ndviLayer);
+      if (window.ndviS2Layer) { leafletMap.removeLayer(window.ndviS2Layer); window.ndviS2Layer = null; }
       window.ndviOn = false;
-      var nsl2 = document.getElementById('ndviOpacity');
-      if (nsl2) nsl2.style.display = 'none';
       btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278';
-      btn.textContent = '\ud83c\udf3f NDVI OFF';
+      btn.textContent = '🌿 NDVI OFF';
+      if (nsl) nsl.style.display = 'none';
     }
   };
 
