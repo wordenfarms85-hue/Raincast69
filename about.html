@@ -19,36 +19,38 @@ nav{display:flex;align-items:center;justify-content:space-between;padding:12px 2
 .nav-cta{background:#90ee90;color:#000;font-family:'DM Mono',monospace;font-weight:500;font-size:11px;letter-spacing:1.5px;padding:8px 16px;text-decoration:none;}
 
 .container{max-width:720px;margin:0 auto;padding:60px 24px 80px;}
-.page-label{font-family:‘DM Mono’,monospace;font-size:10px;letter-spacing:4px;color:#00c8ff;margin-bottom:12px;}
-h1{font-family:‘Bebas Neue’,sans-serif;font-size:56px;line-height:1;margin-bottom:32px;color:#e8f4ff;}
+.page-label{font-family:'DM Mono',monospace;font-size:10px;letter-spacing:4px;color:#00c8ff;margin-bottom:12px;}
+h1{font-family:'Bebas Neue',sans-serif;font-size:56px;line-height:1;margin-bottom:32px;color:#e8f4ff;}
 h1 span{color:#00c8ff;}
 
 .card{background:#091525;border:1px solid #1a3a55;padding:28px;margin-bottom:16px;}
-.card-label{font-family:‘DM Mono’,monospace;font-size:9px;letter-spacing:4px;color:#00c8ff;margin-bottom:14px;}
+.card-label{font-family:'DM Mono',monospace;font-size:9px;letter-spacing:4px;color:#00c8ff;margin-bottom:14px;}
 .card-text{font-size:15px;color:#8ab8d4;line-height:1.9;}
 .card-text strong{color:#e8f4ff;}
+.family-photo{display:none;width:100%;height:auto;border:1px solid #1a3a55;margin:22px 0 4px;}
+.family-cap{display:none;font-family:'DM Mono',monospace;font-size:9px;letter-spacing:2px;color:#4a7a9b;margin:8px 0 0;}
 
-.hero-quote{font-family:‘Bebas Neue’,sans-serif;font-size:32px;line-height:1.2;color:#e8f4ff;letter-spacing:1px;margin-bottom:8px;}
+.hero-quote{font-family:'Bebas Neue',sans-serif;font-size:32px;line-height:1.2;color:#e8f4ff;letter-spacing:1px;margin-bottom:8px;}
 .hero-quote span{color:#00ffa3;}
 
 .founder{display:flex;align-items:center;gap:20px;border-top:1px solid #1a3a55;padding-top:20px;margin-top:20px;}
-.founder-avatar{width:56px;height:56px;background:linear-gradient(135deg,#0d2a40,#1a5278);border:2px solid #2a5278;display:flex;align-items:center;justify-content:center;font-family:‘Bebas Neue’,sans-serif;font-size:24px;color:#00c8ff;flex-shrink:0;}
+.founder-avatar{width:56px;height:56px;background:linear-gradient(135deg,#0d2a40,#1a5278);border:2px solid #2a5278;display:flex;align-items:center;justify-content:center;font-family:'Bebas Neue',sans-serif;font-size:24px;color:#00c8ff;flex-shrink:0;}
 .founder-name{font-size:16px;font-weight:bold;color:#e8f4ff;letter-spacing:1px;margin-bottom:2px;}
-.founder-title{font-family:‘DM Mono’,monospace;font-size:9px;color:#4a7a9b;letter-spacing:2px;}
+.founder-title{font-family:'DM Mono',monospace;font-size:9px;color:#4a7a9b;letter-spacing:2px;}
 
 .stat-row{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#1a3a55;border:1px solid #1a3a55;margin-bottom:16px;}
 .stat{background:#091525;padding:20px;text-align:center;}
-.stat-val{font-family:‘Bebas Neue’,sans-serif;font-size:36px;color:#00c8ff;line-height:1;}
-.stat-lbl{font-family:‘DM Mono’,monospace;font-size:8px;letter-spacing:2px;color:#4a7a9b;margin-top:4px;}
+.stat-val{font-family:'Bebas Neue',sans-serif;font-size:36px;color:#00c8ff;line-height:1;}
+.stat-lbl{font-family:'DM Mono',monospace;font-size:8px;letter-spacing:2px;color:#4a7a9b;margin-top:4px;}
 
 .contact-link{display:block;color:#00c8ff;font-size:16px;font-weight:bold;letter-spacing:1px;text-decoration:none;margin-bottom:6px;}
 .contact-link:hover{text-decoration:underline;}
 
 footer{border-top:1px solid #1a3a55;padding:40px 24px;text-align:center;}
 .footer-links{display:flex;gap:20px;justify-content:center;flex-wrap:wrap;margin-bottom:16px;}
-.footer-link{font-family:‘DM Mono’,monospace;font-size:10px;letter-spacing:2px;color:#4a7a9b;text-decoration:none;}
+.footer-link{font-family:'DM Mono',monospace;font-size:10px;letter-spacing:2px;color:#4a7a9b;text-decoration:none;}
 .footer-link:hover{color:#e8f4ff;}
-.footer-copy{font-family:‘DM Mono’,monospace;font-size:9px;color:#2a4a6a;letter-spacing:1px;}
+.footer-copy{font-family:'DM Mono',monospace;font-size:9px;color:#2a4a6a;letter-spacing:1px;}
 </style>
 
 </head>
@@ -112,6 +114,8 @@ footer{border-top:1px solid #1a3a55;padding:40px 24px;text-align:center;}
     <p class="card-text">
       Agricast is built and maintained by one person — but shaped by generations of experience. My family has farmed eastern Colorado for four generations. Their knowledge, their questions, and their hard-won instincts about the land are baked into every feature this platform has.
     </p>
+    <img class="family-photo" src="family.jpg" alt="The Worden family sitting on a bridge rail in autumn" onload="this.style.display='block';this.nextElementSibling.style.display='block'">
+    <p class="family-cap">THE WORDEN FAMILY · BURLINGTON, COLORADO</p>
     <div class="founder">
       <div class="founder-avatar">AJ</div>
       <div>
