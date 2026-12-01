@@ -921,38 +921,32 @@ function showApp() {
   setTimeout(loadStationConfig, 1000); // auto-reconnect saved station
 }
 
-async function checkSubscription() {
+async function checkSubscription(retries) {
   if (!currentUser) return;
-  // Check URL for successful Stripe return
   var params = new URLSearchParams(window.location.search);
-  if (params.get('upgraded') === '1') {
+  var justPaid = params.get('upgraded') === '1';
+  if (justPaid) {
+    // Never grant PRO from the URL. Stripe's webhook sets it; just wait for it.
     history.replaceState(null, '', window.location.pathname);
-    await createOrUpdateSubscription('active');
-    // Cache immediately
-    try { localStorage.setItem('agricast_pro_' + currentUser.id, 'active'); } catch(e){}
-    setProMode(true);
-    subChecked = true;
-    return;
+    retries = 8;
   }
+  retries = retries || 0;
 
-  // Check localStorage first for instant load
+  // Cached flag only for a fast first paint; the database always has the final say
   var localStatus = '';
   try { localStatus = localStorage.getItem('agricast_pro_' + currentUser.id) || ''; } catch(e){}
-  if (localStatus === 'active') {
-    setProMode(true);
-    subChecked = true;
-  }
+  if (localStatus === 'active') setProMode(true);
 
-  // Then verify with Supabase (retry once if fails)
   var res = await supa.from('subscriptions').select('status').eq('user_id', currentUser.id).limit(1);
   if (res.error) console.error('Sub check error:', res.error.message);
-  console.log('Subscription check:', res.data, res.error);
-  var dbActive = res.data && res.data.length > 0 && res.data[0].status === 'active';
+  var dbActive = !!(res.data && res.data.length > 0 && res.data[0].status === 'active');
   if (dbActive) {
     try { localStorage.setItem('agricast_pro_' + currentUser.id, 'active'); } catch(e){}
     setProMode(true);
-  } else if (localStatus !== 'active') {
+  } else if (!res.error) {
+    try { localStorage.removeItem('agricast_pro_' + currentUser.id); } catch(e){}
     setProMode(false);
+    if (retries > 0) setTimeout(function(){ checkSubscription(retries - 1); }, 3000);
   }
   subChecked = true;
 }
@@ -977,6 +971,8 @@ function setProMode(pro) {
   } else {
     upgradeBar.style.display = 'flex';
     if (adSlot) adSlot.style.display = 'block';
+    var lbl = document.getElementById('authBarLabel');
+    if (lbl) lbl.innerHTML = lbl.innerHTML.replace(/ <span class="pro-badge">PRO<\/span>/g, '');
   }
 }
 
