@@ -396,6 +396,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
       <button id="qpeToggleBtn" onclick="toggleQPE()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127783; QPE OFF</button>
       <button id="ndviToggleBtn" onclick="toggleNDVI()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127807; NDVI OFF</button>
+      <button id="naipBtn" onclick="toggleNAIP()" title="1 m aerial NDVI (USDA NAIP), zoom 12+" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#128752; HI-RES 1m OFF</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
       <button id="ndviIndexBtn" onclick="toggleNDVIIndex()" title="Switch index: NDVI or SAVI" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">NDVI</button>
       <button id="ndviPrev" onclick="stepNDVIDate(-1)" title="Older week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 7px;cursor:pointer;">&#9664;</button><select id="ndviDate" onchange="setNDVIDate(this.value)" title="Imagery week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;cursor:pointer;max-width:170px;"></select><button id="ndviNext" onclick="stepNDVIDate(1)" title="Newer week" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 7px;cursor:pointer;">&#9654;</button>
@@ -3448,7 +3449,7 @@ function ensureMap() {
 
   window.setNDVIStrength = function(v) {
     v = parseInt(v) || 80;
-    [window.ndviLayer, window.ndviS2Layer].forEach(function(lyr) {
+    [window.ndviLayer, window.ndviS2Layer, window.naipLayer].forEach(function(lyr) {
       if (!lyr) return;
       lyr.setOpacity(v / 100);
       var el = lyr.getContainer && lyr.getContainer();
@@ -3489,9 +3490,56 @@ function ensureMap() {
       window.ndviOn = false;
       btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278';
       btn.textContent = '🌿 NDVI OFF';
-      if (nsl) nsl.style.display = 'none';
+      if (nsl && !window.naipOn) nsl.style.display = 'none';
       var nib2 = document.getElementById('ndviIndexBtn'); if (nib2) nib2.style.display = 'none';
       ['ndviPrev','ndviDate','ndviNext'].forEach(function(id){ var e = document.getElementById(id); if (e) e.style.display = 'none'; });
+    }
+  };
+
+  // USDA NAIP aerial NDVI, ~0.6-1 m, via Planetary Computer. Snapshot from the latest flight (Colorado ~every 2-3 yrs).
+  window.naipLayer = null; window.naipOn = false; window.naipSearchId = null;
+  window.toggleNAIP = async function() {
+    if (!isPro && !guestMode) { requirePro('Hi-Res 1m NDVI'); return; }
+    var btn = document.getElementById('naipBtn');
+    var nsl = document.getElementById('ndviOpacity');
+    if (!leafletMap) return;
+    if (window.naipOn) {
+      if (window.naipLayer) { leafletMap.removeLayer(window.naipLayer); window.naipLayer = null; }
+      window.naipOn = false;
+      btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278';
+      btn.textContent = '\ud83d\udef0 HI-RES 1m OFF';
+      if (nsl && !window.ndviOn) nsl.style.display = 'none';
+      return;
+    }
+    window.naipOn = true;
+    btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3';
+    btn.textContent = '\ud83d\udef0 HI-RES 1m ON';
+    if (nsl) { nsl.style.display = 'inline-block'; }
+    setStatus('Loading 1m aerial NDVI (USDA NAIP)...', 'ok');
+    try {
+      if (!window.naipSearchId) {
+        var r = await fetch('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ collections: ['naip'], 'filter-lang': 'cql2-json', filter: { op: '=', args: [{ property: 'collection' }, 'naip'] }, sortby: [{ field: 'datetime', direction: 'desc' }] })
+        });
+        var d = await r.json();
+        if (!d.searchid) throw new Error('naip register failed');
+        window.naipSearchId = d.searchid;
+      }
+      if (!window.naipOn) return;
+      var expr = encodeURIComponent('(image_b4-image_b1)/(image_b4+image_b1)');
+      window.naipLayer = L.tileLayer('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + window.naipSearchId
+        + '/tiles/WebMercatorQuad/{z}/{x}/{y}@1x.png?collection=naip&assets=image&expression=' + expr
+        + '&rescale=-0.2,0.8&colormap_name=rdylgn&pixel_selection=first', {
+        minZoom: 12, maxNativeZoom: 18, maxZoom: 19, opacity: 0.8, tileSize: 256,
+        attribution: 'USDA NAIP via Microsoft Planetary Computer'
+      });
+      window.naipLayer.addTo(leafletMap);
+      window.setNDVIStrength(nsl ? nsl.value : 80);
+      setStatus('1m NAIP aerial NDVI from zoom 12 in. A summer snapshot from the latest flight (every 2-3 years), not live.', 'ok');
+    } catch (e) {
+      console.log('NAIP error:', e);
+      setStatus('1m aerial NDVI unavailable right now.', '');
     }
   };
 
