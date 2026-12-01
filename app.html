@@ -393,7 +393,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
 <div id="mapSection" style="margin-bottom:20px;">
   <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;">
     <span>FIELD MAP — TAP TO ADD FIELD PIN</span>
-    <div style="display:flex;align-items:center;gap:8px;">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
       <button id="qpeToggleBtn" onclick="toggleQPE()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127783; QPE OFF</button>
       <button id="ndviToggleBtn" onclick="toggleNDVI()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127807; NDVI OFF</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
@@ -3369,12 +3369,12 @@ function ensureMap() {
     var sel = document.getElementById('ndviDate');
     if (!sel || sel.options.length) return;
     var mons = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
-    sel.add(new Option('LATEST', 'latest'));
+    sel.add(new Option('📅 LATEST', 'latest'));
     var now = new Date();
     for (var i = 1; i <= 12; i++) { // last 12 full months (current month is covered by LATEST)
       var dt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
       var key = dt.getUTCFullYear() + '-' + ('0' + (dt.getUTCMonth() + 1)).slice(-2);
-      sel.add(new Option(mons[dt.getUTCMonth()] + ' ' + dt.getUTCFullYear(), key));
+      sel.add(new Option('📅 ' + mons[dt.getUTCMonth()] + ' ' + dt.getUTCFullYear(), key));
     }
     sel.value = window.ndviDate;
   }
