@@ -4390,11 +4390,13 @@ async function fetchForecast(lat, lon, label) {
     }
   }
 
-  // Fetch seasonal rain totals
-  fetchSeasonalRain(lat, lon);
-  // Fetch spray forecast
-  fetchSprayForecast(lat, lon);
-  if (window.renderTextForecast) window.renderTextForecast(lat, lon, label);
+  // Defer non-critical fetches so the forecast paints first
+  window.__fcTok = (window.__fcTok || 0) + 1; var tok = window.__fcTok;
+  setTimeout(function() { if (tok === window.__fcTok && window.renderTextForecast) window.renderTextForecast(lat, lon, label); }, 400);
+  setTimeout(function() { if (tok === window.__fcTok) fetchSeasonalRain(lat, lon); }, 1500);
+  window.__sprayPending = [lat, lon];
+  var spt = document.getElementById('tab-spray');
+  if (spt && spt.classList.contains('tab-visible')) { window.__sprayPending = null; fetchSprayForecast(lat, lon); }
 }
 
 async function run() {
@@ -4764,6 +4766,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach(function(b,i) {
     b.classList.toggle('tab-active', tabs[i]===name);
   });
+  if (name === 'spray' && window.__sprayPending) { var sp = window.__sprayPending; window.__sprayPending = null; fetchSprayForecast(sp[0], sp[1]); }
 }
 
 function renderAll(label){
