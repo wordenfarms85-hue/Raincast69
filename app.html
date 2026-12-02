@@ -4464,8 +4464,8 @@ window.renderTextForecast = async function(lat, lon, label) {
   if (!out) return;
   try {
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon
-      + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,precipitation_hours,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,et0_fao_evapotranspiration,shortwave_radiation_sum,uv_index_max,sunrise,sunset'
-      + '&hourly=relative_humidity_2m,dew_point_2m,cloud_cover,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_temperature_54cm'
+      + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,precipitation_hours,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,et0_fao_evapotranspiration,shortwave_radiation_sum,uv_index_max,snowfall_sum,sunrise,sunset'
+      + '&hourly=relative_humidity_2m,dew_point_2m,cloud_cover,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_temperature_54cm,snow_depth'
       + '&models=best_match&temperature_unit=fahrenheit&wind_speed_unit=mph&forecast_days=7&timezone=auto';
     var d = await (await fetch(url)).json();
     if (!d.daily) { out.textContent = 'Forecast unavailable right now.'; return; }
@@ -4477,14 +4477,14 @@ window.renderTextForecast = async function(lat, lon, label) {
     var head = (label || window.tfLabel || (lat.toFixed(3) + ', ' + lon.toFixed(3)));
     lines.push('AGRICAST 7-DAY FORECAST: ' + head);
     lines.push('Generated ' + new Date().toLocaleString() + ' | ' + Number(lat).toFixed(3) + ', ' + Number(lon).toFixed(3) + ' | Open-Meteo best-match + GFS/ECMWF/HRRR/GEM');
-    var tot = { p: 0, et: 0, gdd: 0 }, modelTot = MODELS.map(function() { return 0; });
+    var tot = { p: 0, et: 0, gdd: 0, snow: 0 }, modelTot = MODELS.map(function() { return 0; });
     var body = [];
     for (var i = 0; i < days; i++) {
       var day = D.time[i];
       var dt = new Date(day + 'T12:00:00');
       var tmax = D.temperature_2m_max[i], tmin = D.temperature_2m_min[i];
       var gdd = Math.max(0, (Math.min(tmax, 86) + Math.max(tmin, 50)) / 2 - 50);
-      tot.p += D.precipitation_sum[i] || 0; tot.et += D.et0_fao_evapotranspiration[i] || 0; tot.gdd += gdd;
+      tot.p += D.precipitation_sum[i] || 0; tot.et += D.et0_fao_evapotranspiration[i] || 0; tot.gdd += gdd; tot.snow += D.snowfall_sum[i] || 0;
       var idx = []; H.time.forEach(function(tm, k) { if (tm.slice(0, 10) === day) idx.push(k); });
       var hv = function(key) { return idx.map(function(k) { return H[key][k]; }); };
       var mod = MODELS.map(function(m, mi) {
@@ -4500,12 +4500,15 @@ window.renderTextForecast = async function(lat, lon, label) {
       body.push('  Temp: high ' + tfN(tmax, 0) + 'F / low ' + tfN(tmin, 0) + 'F | Dew point avg ' + tfN(tfAvg(hv('dew_point_2m')), 0) + 'F | Humidity avg ' + tfN(tfAvg(hv('relative_humidity_2m')), 0) + '% | Cloud avg ' + tfN(tfAvg(hv('cloud_cover')), 0) + '%');
       body.push('  Rain: ' + fp(D.precipitation_sum[i]) + ' | chance ' + tfN(D.precipitation_probability_max[i], 0) + '% | ' + tfN(D.precipitation_hours[i], 0) + ' wet hrs' + (mod.length ? ' | Models: ' + mod.join(', ') : ''));
       body.push('  Wind: ' + tfN(D.wind_speed_10m_max[i], 0) + ' mph max from ' + tfDir(D.wind_direction_10m_dominant[i]) + ', gusts ' + tfN(D.wind_gusts_10m_max[i], 0) + ' mph');
+      var sdv = hv('snow_depth').filter(function(x) { return x !== null && x !== undefined; }), sdl = sdv.length ? sdv[sdv.length - 1] : null;
+      var snowIn = unit === 'in' ? (D.snowfall_sum[i] || 0) / 2.54 : (D.snowfall_sum[i] || 0) * 10;
+      body.push('  Snow: ' + (D.snowfall_sum[i] > 0 ? snowIn.toFixed(1) + (unit === 'in' ? '"' : ' mm') + ' new snow' : 'none') + ' | snow on ground ' + (sdl === null ? '--' : (unit === 'in' ? (sdl * 39.37).toFixed(1) + '"' : (sdl * 1000).toFixed(0) + ' mm')) + (D.snowfall_sum[i] > 0 ? ' | (liquid water in the rain total above)' : ''));
       body.push('  Ag: ET0 ' + fp(D.et0_fao_evapotranspiration[i]) + ' | GDD (corn 86/50) ' + gdd.toFixed(1) + ' | Solar ' + tfN(D.shortwave_radiation_sum[i], 1) + ' MJ/m2 | UV max ' + tfN(D.uv_index_max[i], 0));
       body.push('  Soil moisture: 0-1cm ' + sm('soil_moisture_0_to_1cm') + ', 1-3cm ' + sm('soil_moisture_1_to_3cm') + ', 3-9cm ' + sm('soil_moisture_3_to_9cm') + ', 9-27cm ' + sm('soil_moisture_9_to_27cm'));
       body.push('  Soil temp: surface ' + st('soil_temperature_0cm') + ', 6cm ' + st('soil_temperature_6cm') + ', 18cm ' + st('soil_temperature_18cm') + ', 54cm ' + st('soil_temperature_54cm'));
       body.push('  Sun: ' + tfTime(D.sunrise[i]) + ' - ' + tfTime(D.sunset[i]));
     }
-    var sums = '7-DAY TOTALS: rain ' + fp(tot.p) + ' | ET0 ' + fp(tot.et) + ' | GDD ' + tot.gdd.toFixed(0);
+    var sums = '7-DAY TOTALS: rain ' + fp(tot.p) + ' | ET0 ' + fp(tot.et) + ' | GDD ' + tot.gdd.toFixed(0) + ' | new snow ' + (unit === 'in' ? (tot.snow / 2.54).toFixed(1) + '"' : (tot.snow * 10).toFixed(0) + ' mm');
     var anyM = modelTot.some(function(v) { return v > 0; });
     if (allRows && allRows.length) sums += '\nModel rain over the same days: ' + MODELS.map(function(m, mi) { return m.name + ' ' + fp(modelTot[mi]); }).join(' | ');
     if (window.mrmsQPEval !== undefined && window.mrmsQPEval !== null) sums += '\nLast ' + window.mrmsQPEhours + ' hrs observed (MRMS radar): ' + window.mrmsQPEval.toFixed(2) + '"';
