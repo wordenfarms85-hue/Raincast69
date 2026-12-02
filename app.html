@@ -4440,7 +4440,7 @@ function setStatus(msg,cls){
 window.tfText = '';
 var TF_WX = {0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Rime fog',51:'Light drizzle',53:'Drizzle',55:'Heavy drizzle',56:'Freezing drizzle',57:'Freezing drizzle',61:'Light rain',63:'Rain',65:'Heavy rain',66:'Freezing rain',67:'Freezing rain',71:'Light snow',73:'Snow',75:'Heavy snow',77:'Snow grains',80:'Light showers',81:'Showers',82:'Violent showers',85:'Snow showers',86:'Heavy snow showers',95:'Thunderstorms',96:'Thunderstorms, hail',99:'Thunderstorms, heavy hail'};
 function tfRatio(f) { if (f === null || f === undefined || isNaN(f)) return 10; var pts = [[5, 20], [15, 16], [20, 14], [24, 12], [28, 10], [32, 8], [34, 6]]; if (f <= pts[0][0]) return pts[0][1]; if (f >= pts[pts.length - 1][0]) return pts[pts.length - 1][1]; for (var i = 1; i < pts.length; i++) if (f <= pts[i][0]) return pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * (f - pts[i - 1][0]) / (pts[i][0] - pts[i - 1][0]); return 10; }
-function tfSn(inches) { return unit === 'in' ? inches.toFixed(1) + '"' : (inches * 25.4).toFixed(0) + ' mm'; }
+function tfSn(inches) { return inches.toFixed(1) + '"'; }
 function tfDir(d) { return ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round((d % 360) / 22.5) % 16]; }
 function tfAvg(a) { var v = a.filter(function(x) { return x !== null && x !== undefined && !isNaN(x); }); return v.length ? v.reduce(function(s, x) { return s + x; }, 0) / v.length : null; }
 function tfN(v, d) { return (v === null || v === undefined || isNaN(v)) ? '--' : Number(v).toFixed(d); }
@@ -4475,7 +4475,7 @@ window.renderTextForecast = async function(lat, lon, label) {
     if (!d.daily) { out.textContent = 'Forecast unavailable right now.'; return; }
     var D = d.daily, H = d.hourly, days = D.time.length;
     var pu = unit === 'in' ? '"' : ' mm';
-    var fp = function(mm) { return mm === null || mm === undefined ? '--' : cv(mm) + pu; };
+    var fp = function(mm) { return mm === null || mm === undefined ? '--' : (mm / 25.4).toFixed(2) + '"'; };
     var head = (label || window.tfLabel || (Number(lat).toFixed(3) + ', ' + Number(lon).toFixed(3)));
     var tot = { p: 0, et: 0, gdd: 0, snow: 0, snowEst: 0 }, modelTot = MODELS.map(function() { return 0; });
     var rows = [], maxRain = 0.001;
@@ -4499,7 +4499,7 @@ window.renderTextForecast = async function(lat, lon, label) {
       var hs = hv('snowfall'), ht = hv('temperature_2m'), sweMm = 0, estIn = 0, tw = 0;
       hs.forEach(function(s, k) { if (s > 0) { var w = s * 10 / 7; sweMm += w; estIn += w / 25.4 * tfRatio(ht[k]); tw += (ht[k] === null ? 30 : ht[k]) * w; } });
       tot.snowEst += estIn;
-      var sg = sdl === null ? '--' : (unit === 'in' ? (sdl * 39.37).toFixed(1) + '"' : (sdl * 1000).toFixed(0) + ' mm');
+      var sg = sdl === null ? '--' : ((sdl * 39.37).toFixed(1) + '"');
       rows.push({
         i: i, name: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), code: D.weather_code[i],
         cond: TF_WX[D.weather_code[i]] || ('Weather code ' + D.weather_code[i]), tmax: tmax, tmin: tmin, rain: D.precipitation_sum[i] || 0, pop: D.precipitation_probability_max[i], wet: D.precipitation_hours[i],
@@ -4530,7 +4530,7 @@ window.renderTextForecast = async function(lat, lon, label) {
       else tx.push('   ❄️ Snow: none · ' + r.ground + ' on ground');
       tx.push('   💨 ' + tfN(r.windMax, 0) + ' mph ' + r.dir + ', gusts ' + tfN(r.gust, 0) + '   💦 ' + tfN(r.hum, 0) + '% humidity · dew pt ' + tfN(r.dew, 0) + '°F · ☁️ ' + tfN(r.cloud, 0) + '% cloud');
       tx.push('   🌿 ET0 ' + fp(r.et) + ' · 🌽 GDD ' + r.gdd.toFixed(1) + ' · ☀️ ' + tfN(r.solar, 1) + ' MJ/m² · UV ' + tfN(r.uv, 0));
-      tx.push('   🌱 Soil moisture 0-1/1-3/3-9/9-27cm: ' + r.sm.join(' / ') + '%   🪱 Soil temp surface/6/18/54cm: ' + r.stp.join(' / ') + '°F');
+      tx.push('   🌱 Soil moisture 0-0.4/0.4-1.2/1.2-3.5/3.5-10.6 in: ' + r.sm.join(' / ') + '%   🪱 Soil temp surface/2.4/7/21 in: ' + r.stp.join(' / ') + '°F');
       tx.push('   🌅 ' + r.sunrise + '  🌇 ' + r.sunset);
     });
     tx.push('');
@@ -4569,8 +4569,8 @@ window.renderTextForecast = async function(lat, lon, label) {
         + chip('💦', 'Air', tfN(r.hum, 0) + '% humidity &middot; dew pt ' + tfN(r.dew, 0) + '°F<br><span style="color:#9fc8e6;font-size:11px;">☁️ ' + tfN(r.cloud, 0) + '% cloud</span>')
         + chip('🌿', 'Crop water & heat', 'ET0 ' + fp(r.et) + ' &middot; 🌽 GDD <b>' + r.gdd.toFixed(1) + '</b>')
         + chip('☀️', 'Sun', tfN(r.solar, 1) + ' MJ/m² &middot; UV ' + tfN(r.uv, 0) + '<br><span style="color:#9fc8e6;font-size:11px;">🌅 ' + r.sunrise + ' &middot; 🌇 ' + r.sunset + '</span>')
-        + chip('🌱', 'Soil moisture <span style="text-transform:none;">(0-1 / 1-3 / 3-9 / 9-27 cm)</span>', r.sm.join(' &middot; ') + '%')
-        + chip('🪱', 'Soil temp <span style="text-transform:none;">(surface / 6 / 18 / 54 cm)</span>', r.stp.join(' &middot; ') + '°F')
+        + chip('🌱', 'Soil moisture <span style="text-transform:none;">(0-0.4 / 0.4-1.2 / 1.2-3.5 / 3.5-10.6 in)</span>', r.sm.join(' &middot; ') + '%')
+        + chip('🪱', 'Soil temp <span style="text-transform:none;">(surface / 2.4 / 7 / 21 in)</span>', r.stp.join(' &middot; ') + '°F')
         + (r.mods.length ? chip('🔬', 'Models say', r.mods.join(' &middot; '), true) : '')
         + '</div></div>';
     });
