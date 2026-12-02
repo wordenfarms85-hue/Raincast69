@@ -1086,7 +1086,8 @@ async function startUpgrade(plan) {
 }
 
 function requirePro(featureName) {
-  if (isPro || guestMode) return true;
+  if (isPro) return true;
+  if (guestMode) { setStatus(featureName + ' is a Pro feature. Sign in to start your 7-day free trial.', ''); return false; }
   setStatus('⚡ ' + featureName + ' is an Agricast Pro feature — tap UPGRADE to unlock', '');
   document.getElementById('upgradeBar').scrollIntoView({behavior:'smooth'});
   return false;
@@ -3528,7 +3529,7 @@ function ensureMap() {
   };
 
   window.toggleNDVI = function() {
-    if (!isPro && !guestMode) { requirePro('NDVI Imagery'); return; }
+    if (!isPro) { requirePro('NDVI Imagery'); return; }
     var btn = document.getElementById('ndviToggleBtn');
     var nsl = document.getElementById('ndviOpacity');
     if (!leafletMap) return;
@@ -3573,7 +3574,7 @@ function ensureMap() {
   // USDA NAIP aerial NDVI, ~0.6-1 m, via Planetary Computer. Snapshot from the latest flight (Colorado ~every 2-3 yrs).
   window.naipLayer = null; window.naipOn = false; window.naipSearchId = null;
   window.toggleNAIP = async function() {
-    if (!isPro && !guestMode) { requirePro('Hi-Res 1m NDVI'); return; }
+    if (!isPro) { requirePro('Hi-Res 1m NDVI'); return; }
     var btn = document.getElementById('naipBtn');
     var nsl = document.getElementById('ndviOpacity');
     if (!leafletMap) return;
