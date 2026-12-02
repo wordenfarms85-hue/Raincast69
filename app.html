@@ -432,6 +432,18 @@ td:first-child { text-align: left; color: #7ab8d4; }
   <div class="map-hint">&#x1F4CD; Tap anywhere on map to place a field pin &bull; Tap existing pin to load that field</div>
 </div>
 
+<!-- 7-day text forecast -->
+<div id="textFcstSection" style="margin-bottom:20px;">
+  <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+    <span>7-DAY TEXT FORECAST</span>
+    <div style="display:flex;gap:8px;">
+      <button id="tfToggleBtn" onclick="toggleTextForecast()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">SHOW</button>
+      <button id="tfCopyBtn" onclick="copyTextForecast()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;display:none;">COPY TEXT</button>
+    </div>
+  </div>
+  <pre id="tfOut" style="display:none;margin:0;background:#0d1520;border:1px solid #1e3a5f;color:#cde;font-family:monospace;font-size:11px;line-height:1.55;padding:10px 12px;white-space:pre-wrap;word-break:break-word;max-height:520px;overflow:auto;">Pick a field or search a location to load the forecast.</pre>
+</div>
+
 <!-- AdSense — free users only -->
 <div id="adsenseSlot" style="display:none;margin-bottom:16px;">
   <ins class="adsbygoogle"
@@ -4361,6 +4373,7 @@ async function fetchForecast(lat, lon, label) {
   fetchSeasonalRain(lat, lon);
   // Fetch spray forecast
   fetchSprayForecast(lat, lon);
+  if (window.renderTextForecast) window.renderTextForecast(lat, lon, label);
 }
 
 async function run() {
@@ -4424,6 +4437,87 @@ function setStatus(msg,cls){
   var el=document.getElementById("status");
   el.textContent=msg; el.className=cls||"";
 }
+window.tfText = '';
+var TF_WX = {0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Rime fog',51:'Light drizzle',53:'Drizzle',55:'Heavy drizzle',56:'Freezing drizzle',57:'Freezing drizzle',61:'Light rain',63:'Rain',65:'Heavy rain',66:'Freezing rain',67:'Freezing rain',71:'Light snow',73:'Snow',75:'Heavy snow',77:'Snow grains',80:'Light showers',81:'Showers',82:'Violent showers',85:'Snow showers',86:'Heavy snow showers',95:'Thunderstorms',96:'Thunderstorms, hail',99:'Thunderstorms, heavy hail'};
+function tfDir(d) { return ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round((d % 360) / 22.5) % 16]; }
+function tfAvg(a) { var v = a.filter(function(x) { return x !== null && x !== undefined && !isNaN(x); }); return v.length ? v.reduce(function(s, x) { return s + x; }, 0) / v.length : null; }
+function tfN(v, d) { return (v === null || v === undefined || isNaN(v)) ? '--' : Number(v).toFixed(d); }
+function tfTime(s) { var d = new Date(s); var h = d.getHours(), m = d.getMinutes(); return ((h % 12) || 12) + ':' + ('0' + m).slice(-2) + (h < 12 ? 'a' : 'p'); }
+
+window.toggleTextForecast = function() {
+  var o = document.getElementById('tfOut'), b = document.getElementById('tfToggleBtn'), c = document.getElementById('tfCopyBtn');
+  var show = o.style.display === 'none';
+  o.style.display = show ? 'block' : 'none'; c.style.display = show ? 'inline-block' : 'none'; b.textContent = show ? 'HIDE' : 'SHOW';
+  if (show && currentLat !== null && !window.tfText) window.renderTextForecast(currentLat, currentLon, window.tfLabel || '');
+};
+
+window.copyTextForecast = function() {
+  var txt = window.tfText || '', b = document.getElementById('tfCopyBtn');
+  function done(ok) { b.textContent = ok ? 'COPIED' : 'COPY FAILED'; setTimeout(function() { b.textContent = 'COPY TEXT'; }, 1500); }
+  try { navigator.clipboard.writeText(txt).then(function() { done(true); }, function() { done(false); }); }
+  catch (e) { try { var ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); done(true); } catch (e2) { done(false); } }
+};
+
+window.renderTextForecast = async function(lat, lon, label) {
+  window.tfLabel = label || window.tfLabel || '';
+  var out = document.getElementById('tfOut');
+  if (!out) return;
+  try {
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon
+      + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,precipitation_hours,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,et0_fao_evapotranspiration,shortwave_radiation_sum,uv_index_max,sunrise,sunset'
+      + '&hourly=relative_humidity_2m,dew_point_2m,cloud_cover,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_temperature_54cm'
+      + '&models=best_match&temperature_unit=fahrenheit&wind_speed_unit=mph&forecast_days=7&timezone=auto';
+    var d = await (await fetch(url)).json();
+    if (!d.daily) { out.textContent = 'Forecast unavailable right now.'; return; }
+    var D = d.daily, H = d.hourly, days = D.time.length;
+    var mm2 = function(v) { return v === null || v === undefined ? null : v; };
+    var pu = unit === 'in' ? '"' : ' mm';
+    var fp = function(mm) { return mm === null || mm === undefined ? '--' : cv(mm) + pu; };
+    var lines = [];
+    var head = (label || window.tfLabel || (lat.toFixed(3) + ', ' + lon.toFixed(3)));
+    lines.push('AGRICAST 7-DAY FORECAST: ' + head);
+    lines.push('Generated ' + new Date().toLocaleString() + ' | ' + Number(lat).toFixed(3) + ', ' + Number(lon).toFixed(3) + ' | Open-Meteo best-match + GFS/ECMWF/HRRR/GEM');
+    var tot = { p: 0, et: 0, gdd: 0 }, modelTot = MODELS.map(function() { return 0; });
+    var body = [];
+    for (var i = 0; i < days; i++) {
+      var day = D.time[i];
+      var dt = new Date(day + 'T12:00:00');
+      var tmax = D.temperature_2m_max[i], tmin = D.temperature_2m_min[i];
+      var gdd = Math.max(0, (Math.min(tmax, 86) + Math.max(tmin, 50)) / 2 - 50);
+      tot.p += D.precipitation_sum[i] || 0; tot.et += D.et0_fao_evapotranspiration[i] || 0; tot.gdd += gdd;
+      var idx = []; H.time.forEach(function(tm, k) { if (tm.slice(0, 10) === day) idx.push(k); });
+      var hv = function(key) { return idx.map(function(k) { return H[key][k]; }); };
+      var mod = MODELS.map(function(m, mi) {
+        var s = 0, n = 0;
+        (allRows || []).forEach(function(r) { if (r.t.slice(0, 10) === day && r.vals[mi] !== null) { s += r.vals[mi]; n++; } });
+        if (n) modelTot[mi] += s;
+        return n ? m.name + ' ' + fp(s) : null;
+      }).filter(Boolean);
+      var sm = function(key) { var v = tfAvg(hv(key)); return v === null ? '--' : (v * 100).toFixed(0) + '%'; };
+      var st = function(key) { var v = tfAvg(hv(key)); return v === null ? '--' : v.toFixed(0) + 'F'; };
+      body.push('');
+      body.push(dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase() + ' | ' + (TF_WX[D.weather_code[i]] || 'Weather code ' + D.weather_code[i]));
+      body.push('  Temp: high ' + tfN(tmax, 0) + 'F / low ' + tfN(tmin, 0) + 'F | Dew point avg ' + tfN(tfAvg(hv('dew_point_2m')), 0) + 'F | Humidity avg ' + tfN(tfAvg(hv('relative_humidity_2m')), 0) + '% | Cloud avg ' + tfN(tfAvg(hv('cloud_cover')), 0) + '%');
+      body.push('  Rain: ' + fp(D.precipitation_sum[i]) + ' | chance ' + tfN(D.precipitation_probability_max[i], 0) + '% | ' + tfN(D.precipitation_hours[i], 0) + ' wet hrs' + (mod.length ? ' | Models: ' + mod.join(', ') : ''));
+      body.push('  Wind: ' + tfN(D.wind_speed_10m_max[i], 0) + ' mph max from ' + tfDir(D.wind_direction_10m_dominant[i]) + ', gusts ' + tfN(D.wind_gusts_10m_max[i], 0) + ' mph');
+      body.push('  Ag: ET0 ' + fp(D.et0_fao_evapotranspiration[i]) + ' | GDD (corn 86/50) ' + gdd.toFixed(1) + ' | Solar ' + tfN(D.shortwave_radiation_sum[i], 1) + ' MJ/m2 | UV max ' + tfN(D.uv_index_max[i], 0));
+      body.push('  Soil moisture: 0-1cm ' + sm('soil_moisture_0_to_1cm') + ', 1-3cm ' + sm('soil_moisture_1_to_3cm') + ', 3-9cm ' + sm('soil_moisture_3_to_9cm') + ', 9-27cm ' + sm('soil_moisture_9_to_27cm'));
+      body.push('  Soil temp: surface ' + st('soil_temperature_0cm') + ', 6cm ' + st('soil_temperature_6cm') + ', 18cm ' + st('soil_temperature_18cm') + ', 54cm ' + st('soil_temperature_54cm'));
+      body.push('  Sun: ' + tfTime(D.sunrise[i]) + ' - ' + tfTime(D.sunset[i]));
+    }
+    var sums = '7-DAY TOTALS: rain ' + fp(tot.p) + ' | ET0 ' + fp(tot.et) + ' | GDD ' + tot.gdd.toFixed(0);
+    var anyM = modelTot.some(function(v) { return v > 0; });
+    if (allRows && allRows.length) sums += '\nModel rain over the same days: ' + MODELS.map(function(m, mi) { return m.name + ' ' + fp(modelTot[mi]); }).join(' | ');
+    if (window.mrmsQPEval !== undefined && window.mrmsQPEval !== null) sums += '\nLast ' + window.mrmsQPEhours + ' hrs observed (MRMS radar): ' + window.mrmsQPEval.toFixed(2) + '"';
+    lines.push(sums);
+    window.tfText = lines.concat(body).join('\n') + '\n\nSoil moisture is the ERA5-Land model estimate, not a probe reading. Forecasts change; check back.';
+    out.textContent = window.tfText;
+  } catch (e) {
+    console.log('text forecast error:', e);
+    out.textContent = 'Could not load the text forecast right now.';
+  }
+};
+
 function cv(mm){return unit==="in"?(mm/25.4).toFixed(3):mm.toFixed(2);}
 
 function searchHybrids() {
