@@ -398,6 +398,13 @@ td:first-child { text-align: left; color: #7ab8d4; }
       <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ndviSharpen" color-interpolation-filters="sRGB"><feConvolveMatrix order="3" kernelMatrix="0 -0.4 0 -0.4 2.6 -0.4 0 -0.4 0" preserveAlpha="true"/></filter></svg>
       <button id="ndviToggleBtn" onclick="toggleNDVI()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127807; NDVI OFF</button>
       <button id="naipBtn" onclick="toggleNAIP()" title="1 m aerial NDVI from USDA NAIP, zoom 12+. NOT current: a summer snapshot from the last flight (every 2-3 years)." style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#128752; 1m AERIAL &middot; OLD</button>
+      <button id="bdDrawBtn" onclick="startBoundaryDraw()" title="Draw this field's boundary: tap the corners on the map" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9998; DRAW BOUNDARY</button>
+      <button id="bdImportBtn" onclick="document.getElementById('bdFile').click()" title="Import a boundary: GeoJSON, KML, or zipped shapefile (Agworld, John Deere, FieldView exports)" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#11014; IMPORT</button>
+      <input type="file" id="bdFile" accept=".geojson,.json,.kml,.zip" style="display:none" onchange="importBoundaryFile(this)">
+      <button id="bdUndoBtn" onclick="undoBoundaryPoint()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#8630; UNDO</button>
+      <button id="bdDoneBtn" onclick="finishBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10003; DONE</button>
+      <button id="bdCancelBtn" onclick="cancelBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10005; CANCEL</button>
+      <button id="bdRemoveBtn" onclick="removeBoundary()" title="Remove this field's boundary" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">REMOVE BOUNDARY</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
       <button id="ndviSharpBtn" onclick="toggleSharpen()" title="Smooths and sharpens the 10m image to look like ~3m. AI-style enhancement, NOT measured data." style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10024; SHARPEN OFF</button>
       <button id="ndviIndexBtn" onclick="toggleNDVIIndex()" title="Switch index: NDVI or SAVI" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">NDVI</button>
@@ -1141,7 +1148,7 @@ async function loadFieldsFromDB() {
     if (!hyb && localHybrids[r.id]) hyb = localHybrids[r.id];
     return { id:r.id, name:r.name, lat:r.lat, lon:r.lon, crop:r.crop,
       plantingDate:r.planting_date, maturitySelect:r.maturity_select,
-      color:r.color||'#00c8ff', hybrid:hyb };
+      color:r.color||'#00c8ff', hybrid:hyb, boundary:r.boundary||null, areaAcres:r.area_acres||null };
   });
   renderTags();
   renderMapPins();
@@ -1160,7 +1167,8 @@ async function saveFieldToDB(field) {
   var row = { user_id:currentUser.id, name:field.name, lat:field.lat, lon:field.lon,
     crop:field.crop, planting_date:field.plantingDate||null,
     maturity_select:field.maturitySelect||null, color:field.color,
-    hybrid_json: field.hybrid ? JSON.stringify(field.hybrid) : null };
+    hybrid_json: field.hybrid ? JSON.stringify(field.hybrid) : null,
+    boundary: field.boundary || null, area_acres: field.areaAcres || null };
   if (field.id) {
     var res = await supa.from('fields').update(row).eq('id', field.id);
     if (res.error) console.log('save error:', res.error.message);
@@ -3565,8 +3573,182 @@ function ensureMap() {
     }
   };
 
+  // ─── FIELD BOUNDARIES: draw, import (GeoJSON/KML/zipped shapefile), store, outline on map ───
+  window.bdDrawing = false; window.bdPts = []; window.bdTemp = null; window.bdGroup = null;
+
+  function bdActive() { return (typeof activeField === 'number' && activeField >= 0 && fields[activeField]) ? fields[activeField] : null; }
+
+  window.bdAreaAcres = function(ring) { // ring: [[lon,lat],...] spherical polygon area
+    var R = 6378137, a = 0, n = ring.length;
+    if (n < 3) return 0;
+    for (var i = 0; i < n; i++) {
+      var p1 = ring[i], p2 = ring[(i + 1) % n];
+      a += ((p2[0] - p1[0]) * Math.PI / 180) * (2 + Math.sin(p1[1] * Math.PI / 180) + Math.sin(p2[1] * Math.PI / 180));
+    }
+    return Math.abs(a * R * R / 2) / 4046.8564224;
+  };
+
+  window.bdUpdateButtons = function() {
+    var f = bdActive(), dr = window.bdDrawing;
+    function show(id, on) { var e = document.getElementById(id); if (e) e.style.display = on ? 'inline-block' : 'none'; }
+    show('bdDrawBtn', !dr); show('bdImportBtn', !dr);
+    show('bdUndoBtn', dr); show('bdDoneBtn', dr); show('bdCancelBtn', dr);
+    show('bdRemoveBtn', !dr && !!(f && f.boundary));
+    var db = document.getElementById('bdDrawBtn');
+    if (db) db.innerHTML = '&#9998; ' + (f && f.boundary ? 'REDRAW' : 'DRAW') + ' BOUNDARY';
+  };
+
+  window.drawFieldBoundaries = function() {
+    if (!leafletMap) return;
+    if (window.bdGroup) { leafletMap.removeLayer(window.bdGroup); window.bdGroup = null; }
+    var g = L.layerGroup();
+    (fields || []).forEach(function(f, i) {
+      if (!f.boundary || !f.boundary.coordinates) return;
+      var ring = f.boundary.coordinates[0].map(function(c) { return [c[1], c[0]]; });
+      var act = (i === activeField);
+      var poly = L.polygon(ring, { color: f.color || '#00c8ff', weight: act ? 3 : 2, fillOpacity: act ? 0.12 : 0.06, interactive: true });
+      poly.bindTooltip(f.name + (f.areaAcres ? ' · ' + Math.round(f.areaAcres * 10) / 10 + ' ac' : ''), { sticky: true });
+      poly.on('click', function(ev) { if (window.bdDrawing) { addBoundaryPoint(ev.latlng); L.DomEvent.stopPropagation(ev); } else { L.DomEvent.stopPropagation(ev); loadField(i); } });
+      poly.addTo(g);
+    });
+    g.addTo(leafletMap);
+    window.bdGroup = g;
+  };
+
+  function bdRedrawTemp() {
+    if (window.bdTemp) { leafletMap.removeLayer(window.bdTemp); window.bdTemp = null; }
+    var g = L.layerGroup();
+    var ll = window.bdPts;
+    if (ll.length >= 3) L.polygon(ll, { color: '#00ffa3', weight: 2, dashArray: '5,5', fillOpacity: 0.12, interactive: false }).addTo(g);
+    else if (ll.length === 2) L.polyline(ll, { color: '#00ffa3', weight: 2, dashArray: '5,5', interactive: false }).addTo(g);
+    ll.forEach(function(p) { L.circleMarker(p, { radius: 5, color: '#fff', weight: 2, fillColor: '#00ffa3', fillOpacity: 1, interactive: false }).addTo(g); });
+    g.addTo(leafletMap);
+    window.bdTemp = g;
+  }
+
+  window.startBoundaryDraw = function() {
+    var f = bdActive();
+    if (!f) { setStatus('Tap a saved field first, then draw its boundary.', ''); return; }
+    window.bdDrawing = true; window.bdPts = [];
+    if (leafletMap.getZoom() < 15 && f.lat && f.lon) leafletMap.setView([parseFloat(f.lat), parseFloat(f.lon)], 16);
+    leafletMap.getContainer().style.cursor = 'crosshair';
+    bdUpdateButtons();
+    setStatus('Drawing ' + f.name + ': tap each corner of the field, then DONE (3+ corners).', 'ok');
+  };
+  window.addBoundaryPoint = function(ll) { window.bdPts.push([ll.lat, ll.lng]); bdRedrawTemp(); };
+  window.undoBoundaryPoint = function() { window.bdPts.pop(); bdRedrawTemp(); };
+  window.cancelBoundaryDraw = function() {
+    window.bdDrawing = false; window.bdPts = [];
+    if (window.bdTemp) { leafletMap.removeLayer(window.bdTemp); window.bdTemp = null; }
+    leafletMap.getContainer().style.cursor = '';
+    bdUpdateButtons();
+    setStatus('Boundary drawing cancelled.', '');
+  };
+  window.finishBoundaryDraw = function() {
+    if (window.bdPts.length < 3) { setStatus('Need at least 3 corners.', ''); return; }
+    var ring = window.bdPts.map(function(p) { return [p[1], p[0]]; });
+    window.cancelBoundaryDraw();
+    saveBoundary(ring, 'drawn');
+  };
+
+  async function saveBoundary(ring, how) {
+    var f = bdActive();
+    if (!f) return;
+    if (ring.length > 1500) { var step = Math.ceil(ring.length / 1500); ring = ring.filter(function(_, i) { return i % step === 0; }); }
+    var first = ring[0], last = ring[ring.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) ring = ring.concat([first]);
+    f.boundary = { type: 'Polygon', coordinates: [ring] };
+    f.areaAcres = Math.round(bdAreaAcres(ring.slice(0, -1)) * 100) / 100;
+    drawFieldBoundaries(); bdUpdateButtons();
+    try { await saveFieldToDB(f); } catch (e) { console.log('boundary save error:', e); }
+    var msg = f.name + ': boundary ' + (how === 'drawn' ? 'saved' : 'imported') + ', ' + (Math.round(f.areaAcres * 10) / 10) + ' acres.';
+    setStatus((currentUser && !guestMode) ? msg : msg + ' (Sign in to keep it saved.)', 'ok');
+    try { leafletMap.fitBounds(L.polygon(ring.map(function(c) { return [c[1], c[0]]; })).getBounds(), { maxZoom: 17, padding: [20, 20] }); } catch (e) {}
+  }
+
+  window.removeBoundary = async function() {
+    var f = bdActive();
+    if (!f || !f.boundary) return;
+    f.boundary = null; f.areaAcres = null;
+    drawFieldBoundaries(); bdUpdateButtons();
+    try { await saveFieldToDB(f); } catch (e) {}
+    setStatus(f.name + ': boundary removed.', 'ok');
+  };
+
+  function bdLoadScript(src, test) {
+    return new Promise(function(res, rej) {
+      if (test()) return res();
+      var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = function() { rej(new Error('load ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function bdPolys(gj) { // collect polygon outer rings from any GeoJSON
+    var out = [];
+    (function walk(o) {
+      if (!o) return;
+      if (Array.isArray(o)) { o.forEach(walk); return; }
+      if (o.type === 'FeatureCollection') walk(o.features);
+      else if (o.type === 'Feature') walk(o.geometry);
+      else if (o.type === 'GeometryCollection') walk(o.geometries);
+      else if (o.type === 'Polygon') out.push(o.coordinates[0]);
+      else if (o.type === 'MultiPolygon') o.coordinates.forEach(function(pg) { out.push(pg[0]); });
+    })(gj);
+    return out.map(function(r) { return r.map(function(c) { return [c[0], c[1]]; }); });
+  }
+
+  function bdInside(pt, ring) {
+    var x = pt[0], y = pt[1], ins = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) ins = !ins;
+    }
+    return ins;
+  }
+
+  window.importBoundaryFile = async function(inp) {
+    var file = inp.files && inp.files[0];
+    inp.value = '';
+    if (!file) return;
+    var f = bdActive();
+    if (!f) { setStatus('Tap a saved field first, then import its boundary.', ''); return; }
+    setStatus('Reading ' + file.name + '...', 'ok');
+    try {
+      var name = file.name.toLowerCase(), gj;
+      if (name.endsWith('.geojson') || name.endsWith('.json')) {
+        gj = JSON.parse(await file.text());
+      } else if (name.endsWith('.kml')) {
+        await bdLoadScript('https://cdnjs.cloudflare.com/ajax/libs/togeojson/0.16.0/togeojson.min.js', function() { return window.toGeoJSON; });
+        gj = window.toGeoJSON.kml(new DOMParser().parseFromString(await file.text(), 'text/xml'));
+      } else if (name.endsWith('.zip')) {
+        await bdLoadScript('https://cdn.jsdelivr.net/npm/shpjs@4.0.4/dist/shp.min.js', function() { return window.shp; });
+        gj = await window.shp(await file.arrayBuffer());
+      } else { setStatus('Use a .geojson, .kml, or zipped shapefile (.zip).', ''); return; }
+      var polys = bdPolys(gj);
+      if (!polys.length) { setStatus('No field polygons found in that file.', ''); return; }
+      var pin = [parseFloat(f.lon), parseFloat(f.lat)], pick = null;
+      polys.forEach(function(r) { if (!pick && bdInside(pin, r)) pick = r; });
+      var how = '';
+      if (!pick) {
+        var best = 1e9;
+        polys.forEach(function(r) {
+          var cx = 0, cy = 0; r.forEach(function(c) { cx += c[0]; cy += c[1]; }); cx /= r.length; cy /= r.length;
+          var d = Math.pow(cx - pin[0], 2) + Math.pow(cy - pin[1], 2);
+          if (d < best) { best = d; pick = r; }
+        });
+        how = polys.length > 1 ? ' (picked the closest of ' + polys.length + ' fields in the file)' : '';
+      } else if (polys.length > 1) how = ' (picked the one under your pin, out of ' + polys.length + ')';
+      await saveBoundary(pick, 'imported');
+      if (how) setStatus(document.getElementById('status') ? document.getElementById('status').textContent + how : how, 'ok');
+    } catch (e) {
+      console.log('boundary import error:', e);
+      setStatus('Could not read that file. Try GeoJSON, KML, or a zipped shapefile in lat/lon (WGS84).', '');
+    }
+  };
+
   // Click to drop pin
   leafletMap.on("click", function(e) {
+    if (window.bdDrawing) { addBoundaryPoint(e.latlng); return; }
     openPinModal(e.latlng.lat, e.latlng.lng);
   });
 }
@@ -3753,6 +3935,7 @@ var forecastMarker = null;
 var pendingPin = null; // {lat, lon} waiting for name
 
 function renderMapPins() {
+  try { if (window.drawFieldBoundaries && leafletMap) { drawFieldBoundaries(); bdUpdateButtons(); } } catch (e) { console.log('boundary draw error:', e); }
   // Only works if we have an iframe map - we'll use a separate Leaflet layer
   // Pins are shown as overlaid labels below the map
   var pinList = document.getElementById("pinList");
