@@ -441,7 +441,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
       <button id="tfCopyBtn" onclick="copyTextForecast()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;display:none;">COPY TEXT</button>
     </div>
   </div>
-  <pre id="tfOut" style="display:none;margin:0;background:#0d1520;border:1px solid #1e3a5f;color:#cde;font-family:monospace;font-size:11px;line-height:1.55;padding:10px 12px;white-space:pre-wrap;word-break:break-word;max-height:520px;overflow:auto;">Pick a field or search a location to load the forecast.</pre>
+  <div id="tfOut" style="display:none;max-height:640px;overflow:auto;">Pick a field or search a location to load the forecast.</div>
 </div>
 
 <!-- AdSense — free users only -->
@@ -4464,6 +4464,8 @@ window.renderTextForecast = async function(lat, lon, label) {
   window.tfLabel = label || window.tfLabel || '';
   var out = document.getElementById('tfOut');
   if (!out) return;
+  function esc(s) { return String(s).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function icon(c) { if (c === 0) return '☀️'; if (c === 1) return '🌤️'; if (c === 2) return '⛅'; if (c === 3) return '☁️'; if (c === 45 || c === 48) return '🌫️'; if (c >= 51 && c <= 57) return '🌦️'; if (c >= 61 && c <= 67) return '🌧️'; if (c >= 71 && c <= 77) return '❄️'; if (c >= 80 && c <= 82) return '🌦️'; if (c === 85 || c === 86) return '🌨️'; if (c >= 95) return '⛈️'; return '🌡️'; }
   try {
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon
       + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,precipitation_hours,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,et0_fao_evapotranspiration,shortwave_radiation_sum,uv_index_max,snowfall_sum,sunrise,sunset'
@@ -4472,56 +4474,108 @@ window.renderTextForecast = async function(lat, lon, label) {
     var d = await (await fetch(url)).json();
     if (!d.daily) { out.textContent = 'Forecast unavailable right now.'; return; }
     var D = d.daily, H = d.hourly, days = D.time.length;
-    var mm2 = function(v) { return v === null || v === undefined ? null : v; };
     var pu = unit === 'in' ? '"' : ' mm';
     var fp = function(mm) { return mm === null || mm === undefined ? '--' : cv(mm) + pu; };
-    var lines = [];
-    var head = (label || window.tfLabel || (lat.toFixed(3) + ', ' + lon.toFixed(3)));
-    lines.push('AGRICAST 7-DAY FORECAST: ' + head);
-    lines.push('Generated ' + new Date().toLocaleString() + ' | ' + Number(lat).toFixed(3) + ', ' + Number(lon).toFixed(3) + ' | Open-Meteo best-match + GFS/ECMWF/HRRR/GEM');
-    var tot = { p: 0, et: 0, gdd: 0, snow: 0, snowEst: 0, swe: 0 }, modelTot = MODELS.map(function() { return 0; });
-    var body = [];
+    var head = (label || window.tfLabel || (Number(lat).toFixed(3) + ', ' + Number(lon).toFixed(3)));
+    var tot = { p: 0, et: 0, gdd: 0, snow: 0, snowEst: 0 }, modelTot = MODELS.map(function() { return 0; });
+    var rows = [], maxRain = 0.001;
     for (var i = 0; i < days; i++) {
-      var day = D.time[i];
-      var dt = new Date(day + 'T12:00:00');
+      var day = D.time[i], dt = new Date(day + 'T12:00:00');
       var tmax = D.temperature_2m_max[i], tmin = D.temperature_2m_min[i];
       var gdd = Math.max(0, (Math.min(tmax, 86) + Math.max(tmin, 50)) / 2 - 50);
       tot.p += D.precipitation_sum[i] || 0; tot.et += D.et0_fao_evapotranspiration[i] || 0; tot.gdd += gdd; tot.snow += D.snowfall_sum[i] || 0;
+      maxRain = Math.max(maxRain, D.precipitation_sum[i] || 0);
       var idx = []; H.time.forEach(function(tm, k) { if (tm.slice(0, 10) === day) idx.push(k); });
       var hv = function(key) { return idx.map(function(k) { return H[key][k]; }); };
-      var mod = MODELS.map(function(m, mi) {
+      var mods = MODELS.map(function(m, mi) {
         var s = 0, n = 0;
         (allRows || []).forEach(function(r) { if (r.t.slice(0, 10) === day && r.vals[mi] !== null) { s += r.vals[mi]; n++; } });
         if (n) modelTot[mi] += s;
         return n ? m.name + ' ' + fp(s) : null;
       }).filter(Boolean);
-      var sm = function(key) { var v = tfAvg(hv(key)); return v === null ? '--' : (v * 100).toFixed(0) + '%'; };
-      var st = function(key) { var v = tfAvg(hv(key)); return v === null ? '--' : v.toFixed(0) + 'F'; };
-      body.push('');
-      body.push(dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase() + ' | ' + (TF_WX[D.weather_code[i]] || 'Weather code ' + D.weather_code[i]));
-      body.push('  Temp: high ' + tfN(tmax, 0) + 'F / low ' + tfN(tmin, 0) + 'F | Dew point avg ' + tfN(tfAvg(hv('dew_point_2m')), 0) + 'F | Humidity avg ' + tfN(tfAvg(hv('relative_humidity_2m')), 0) + '% | Cloud avg ' + tfN(tfAvg(hv('cloud_cover')), 0) + '%');
-      body.push('  Rain: ' + fp(D.precipitation_sum[i]) + ' | chance ' + tfN(D.precipitation_probability_max[i], 0) + '% | ' + tfN(D.precipitation_hours[i], 0) + ' wet hrs' + (mod.length ? ' | Models: ' + mod.join(', ') : ''));
-      body.push('  Wind: ' + tfN(D.wind_speed_10m_max[i], 0) + ' mph max from ' + tfDir(D.wind_direction_10m_dominant[i]) + ', gusts ' + tfN(D.wind_gusts_10m_max[i], 0) + ' mph');
+      var sm = function(key) { var v = tfAvg(hv(key)); return v === null ? '--' : (v * 100).toFixed(0); };
+      var st = function(key) { var v = tfAvg(hv(key)); return v === null ? '--' : v.toFixed(0); };
       var sdv = hv('snow_depth').filter(function(x) { return x !== null && x !== undefined; }), sdl = sdv.length ? sdv[sdv.length - 1] : null;
       var hs = hv('snowfall'), ht = hv('temperature_2m'), sweMm = 0, estIn = 0, tw = 0;
       hs.forEach(function(s, k) { if (s > 0) { var w = s * 10 / 7; sweMm += w; estIn += w / 25.4 * tfRatio(ht[k]); tw += (ht[k] === null ? 30 : ht[k]) * w; } });
-      tot.snowEst += estIn; tot.swe += sweMm;
-      var modelIn = (D.snowfall_sum[i] || 0) / 2.54;
+      tot.snowEst += estIn;
       var sg = sdl === null ? '--' : (unit === 'in' ? (sdl * 39.37).toFixed(1) + '"' : (sdl * 1000).toFixed(0) + ' mm');
-      if (sweMm > 0) body.push('  Snow: model ' + tfSn(modelIn) + ' (fixed 7:1) | temp-based est ' + tfSn(estIn) + ' (about ' + (estIn / (sweMm / 25.4)).toFixed(0) + ':1 at avg ' + (tw / sweMm).toFixed(0) + 'F) | water in the snow ' + fp(sweMm) + ' | on ground ' + sg);
-      else body.push('  Snow: none | on ground ' + sg);
-      body.push('  Ag: ET0 ' + fp(D.et0_fao_evapotranspiration[i]) + ' | GDD (corn 86/50) ' + gdd.toFixed(1) + ' | Solar ' + tfN(D.shortwave_radiation_sum[i], 1) + ' MJ/m2 | UV max ' + tfN(D.uv_index_max[i], 0));
-      body.push('  Soil moisture: 0-1cm ' + sm('soil_moisture_0_to_1cm') + ', 1-3cm ' + sm('soil_moisture_1_to_3cm') + ', 3-9cm ' + sm('soil_moisture_3_to_9cm') + ', 9-27cm ' + sm('soil_moisture_9_to_27cm'));
-      body.push('  Soil temp: surface ' + st('soil_temperature_0cm') + ', 6cm ' + st('soil_temperature_6cm') + ', 18cm ' + st('soil_temperature_18cm') + ', 54cm ' + st('soil_temperature_54cm'));
-      body.push('  Sun: ' + tfTime(D.sunrise[i]) + ' - ' + tfTime(D.sunset[i]));
+      rows.push({
+        i: i, name: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), code: D.weather_code[i],
+        cond: TF_WX[D.weather_code[i]] || ('Weather code ' + D.weather_code[i]), tmax: tmax, tmin: tmin, rain: D.precipitation_sum[i] || 0, pop: D.precipitation_probability_max[i], wet: D.precipitation_hours[i],
+        mods: mods, windMax: D.wind_speed_10m_max[i], gust: D.wind_gusts_10m_max[i], dir: tfDir(D.wind_direction_10m_dominant[i]),
+        et: D.et0_fao_evapotranspiration[i], gdd: gdd, solar: D.shortwave_radiation_sum[i], uv: D.uv_index_max[i],
+        dew: tfAvg(hv('dew_point_2m')), hum: tfAvg(hv('relative_humidity_2m')), cloud: tfAvg(hv('cloud_cover')),
+        sm: [sm('soil_moisture_0_to_1cm'), sm('soil_moisture_1_to_3cm'), sm('soil_moisture_3_to_9cm'), sm('soil_moisture_9_to_27cm')],
+        stp: [st('soil_temperature_0cm'), st('soil_temperature_6cm'), st('soil_temperature_18cm'), st('soil_temperature_54cm')],
+        snow: sweMm > 0 ? { model: (D.snowfall_sum[i] || 0) / 2.54, est: estIn, ratio: estIn / (sweMm / 25.4), temp: tw / sweMm, water: sweMm } : null, ground: sg,
+        sunrise: tfTime(D.sunrise[i]), sunset: tfTime(D.sunset[i])
+      });
     }
-    var sums = '7-DAY TOTALS: rain ' + fp(tot.p) + ' | ET0 ' + fp(tot.et) + ' | GDD ' + tot.gdd.toFixed(0) + ' | new snow: model ' + tfSn(tot.snow / 2.54) + ', temp-based est ' + tfSn(tot.snowEst);
-    var anyM = modelTot.some(function(v) { return v > 0; });
-    if (allRows && allRows.length) sums += '\nModel rain over the same days: ' + MODELS.map(function(m, mi) { return m.name + ' ' + fp(modelTot[mi]); }).join(' | ');
-    if (window.mrmsQPEval !== undefined && window.mrmsQPEval !== null) sums += '\nLast ' + window.mrmsQPEhours + ' hrs observed (MRMS radar): ' + window.mrmsQPEval.toFixed(2) + '"';
-    lines.push(sums);
-    window.tfText = lines.concat(body).join('\n') + '\n\nSoil moisture is the ERA5-Land model estimate, not a probe reading. Snow: the model figure uses a fixed 7:1 snow-to-water ratio; the temperature-based estimate uses about 6:1 near 34F up to 20:1 in deep cold and is rough, so treat snow depth as a range. Forecasts change; check back.';
-    out.textContent = window.tfText;
+    var qpe = (window.mrmsQPEval !== undefined && window.mrmsQPEval !== null) ? window.mrmsQPEval.toFixed(2) + '" in the last ' + window.mrmsQPEhours + ' hrs (MRMS radar)' : null;
+
+    // ---- plain text (for COPY) ----
+    var tx = [];
+    tx.push('🌾 AGRICAST 7-DAY FORECAST — ' + head);
+    tx.push('🕒 ' + new Date().toLocaleString() + '  📍 ' + Number(lat).toFixed(3) + ', ' + Number(lon).toFixed(3));
+    tx.push('');
+    tx.push('📊 WEEK: 💧 ' + fp(tot.p) + ' rain · ❄️ ' + tfSn(tot.snow / 2.54) + ' snow (model) / ' + tfSn(tot.snowEst) + ' (temp-based) · 🌿 ' + fp(tot.et) + ' ET0 · 🌽 ' + tot.gdd.toFixed(0) + ' GDD');
+    if (allRows && allRows.length) tx.push('🔬 Models: ' + MODELS.map(function(m, mi) { return m.name + ' ' + fp(modelTot[mi]); }).join(' · '));
+    if (qpe) tx.push('📡 Observed: ' + qpe);
+    rows.forEach(function(r) {
+      tx.push('');
+      tx.push(icon(r.code) + ' ' + r.name.toUpperCase() + ' — ' + r.cond + '   🌡️ ' + tfN(r.tmax, 0) + '° / ' + tfN(r.tmin, 0) + '°F');
+      tx.push('   💧 ' + fp(r.rain) + ' · ' + tfN(r.pop, 0) + '% chance · ' + tfN(r.wet, 0) + ' wet hrs' + (r.mods.length ? '   🔬 ' + r.mods.join(' · ') : ''));
+      if (r.snow) tx.push('   ❄️ Snow: model ' + tfSn(r.snow.model) + ' (7:1) · temp-based ' + tfSn(r.snow.est) + ' (~' + r.snow.ratio.toFixed(0) + ':1 at ' + r.snow.temp.toFixed(0) + '°F) · ' + r.ground + ' on ground');
+      else tx.push('   ❄️ Snow: none · ' + r.ground + ' on ground');
+      tx.push('   💨 ' + tfN(r.windMax, 0) + ' mph ' + r.dir + ', gusts ' + tfN(r.gust, 0) + '   💦 ' + tfN(r.hum, 0) + '% humidity · dew pt ' + tfN(r.dew, 0) + '°F · ☁️ ' + tfN(r.cloud, 0) + '% cloud');
+      tx.push('   🌿 ET0 ' + fp(r.et) + ' · 🌽 GDD ' + r.gdd.toFixed(1) + ' · ☀️ ' + tfN(r.solar, 1) + ' MJ/m² · UV ' + tfN(r.uv, 0));
+      tx.push('   🌱 Soil moisture 0-1/1-3/3-9/9-27cm: ' + r.sm.join(' / ') + '%   🪱 Soil temp surface/6/18/54cm: ' + r.stp.join(' / ') + '°F');
+      tx.push('   🌅 ' + r.sunrise + '  🌇 ' + r.sunset);
+    });
+    tx.push('');
+    tx.push('ℹ️ Soil moisture is the ERA5-Land model estimate, not a probe reading. Snow: the model figure uses a fixed 7:1 snow-to-water ratio; the temperature-based estimate runs about 6:1 near 34°F up to 20:1 in deep cold. Treat snow depth as a range.');
+    window.tfText = tx.join('\n');
+
+    // ---- visual cards ----
+    var F = 'font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;';
+    function chip(em, lab, val, wide) { return '<div style="background:#0a1424;border:1px solid #16304f;border-radius:10px;padding:8px 10px;' + (wide ? 'grid-column:1/-1;' : '') + '"><div style="font-size:10px;color:#6f9fc0;letter-spacing:.7px;text-transform:uppercase;">' + em + ' ' + lab + '</div><div style="font-size:13px;color:#e6f1fb;margin-top:3px;line-height:1.4;">' + val + '</div></div>'; }
+    var grid = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;';
+    var h = '<div style="' + F + '">';
+    h += '<div style="background:linear-gradient(135deg,#0f2a47,#0b1a2e);border:1px solid #1e4a78;border-radius:14px;padding:14px;margin-bottom:12px;">'
+      + '<div style="font-size:16px;font-weight:700;color:#fff;">🌾 ' + esc(head) + '</div>'
+      + '<div style="font-size:11px;color:#7ab8d4;margin:2px 0 10px;">🕒 ' + esc(new Date().toLocaleString()) + ' · 📍 ' + Number(lat).toFixed(2) + ', ' + Number(lon).toFixed(2) + '</div>'
+      + '<div style="' + grid + '">'
+      + chip('💧', 'Rain, 7 days', '<b style="font-size:17px;color:#6cc8ff;">' + fp(tot.p) + '</b>')
+      + chip('❄️', 'New snow', '<b style="font-size:17px;color:#bfe6ff;">' + tfSn(tot.snow / 2.54) + '</b> model<br><span style="color:#9fc8e6;">' + tfSn(tot.snowEst) + ' temp-based</span>')
+      + chip('🌿', 'ET0 water use', '<b style="font-size:17px;color:#7be0a8;">' + fp(tot.et) + '</b>')
+      + chip('🌽', 'Corn GDD', '<b style="font-size:17px;color:#ffc861;">' + tot.gdd.toFixed(0) + '</b>')
+      + ((allRows && allRows.length) ? chip('🔬', 'Model rain totals', MODELS.map(function(m, mi) { return '<span style="color:' + m.color + ';">' + m.name + '</span> ' + fp(modelTot[mi]); }).join(' &middot; '), true) : '')
+      + (qpe ? chip('📡', 'Observed rainfall', esc(qpe), true) : '')
+      + '</div></div>';
+    rows.forEach(function(r) {
+      var pct = Math.max(0, Math.min(100, Math.round(r.rain / maxRain * 100)));
+      h += '<div style="background:#0d1a2b;border:1px solid #1b3556;' + (r.i === 0 ? 'border-left:4px solid #00c8ff;' : '') + 'border-radius:14px;padding:12px 14px;margin-bottom:10px;">'
+        + '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">'
+        + '<div style="display:flex;align-items:center;gap:12px;"><span style="font-size:36px;line-height:1;">' + icon(r.code) + '</span><div><div style="font-weight:700;font-size:15px;color:#fff;">' + esc(r.name) + (r.i === 0 ? ' <span style="font-size:10px;color:#00c8ff;letter-spacing:1px;">TODAY</span>' : '') + '</div><div style="color:#7ab8d4;font-size:12px;">' + esc(r.cond) + '</div></div></div>'
+        + '<div style="text-align:right;"><span style="font-size:26px;font-weight:700;color:#ffb84d;">' + tfN(r.tmax, 0) + '°</span> <span style="font-size:19px;color:#6cc8ff;">' + tfN(r.tmin, 0) + '°</span></div></div>'
+        + '<div style="height:5px;background:#0a1424;border-radius:3px;margin:10px 0 2px;overflow:hidden;"><div style="height:5px;width:' + pct + '%;background:linear-gradient(90deg,#2aa8ff,#6cc8ff);"></div></div>'
+        + '<div style="' + grid + 'margin-top:8px;">'
+        + chip('💧', 'Rain', '<b>' + fp(r.rain) + '</b> &middot; ' + tfN(r.pop, 0) + '% chance &middot; ' + tfN(r.wet, 0) + ' wet hrs')
+        + (r.snow
+          ? chip('❄️', 'Snow', '<b>' + tfSn(r.snow.model) + '</b> model &middot; ' + tfSn(r.snow.est) + ' temp-based<br><span style="color:#9fc8e6;font-size:11px;">~' + r.snow.ratio.toFixed(0) + ':1 at ' + r.snow.temp.toFixed(0) + '°F &middot; ' + esc(r.ground) + ' on ground</span>')
+          : chip('❄️', 'Snow', 'None &middot; ' + esc(r.ground) + ' on ground'))
+        + chip('💨', 'Wind', '<b>' + tfN(r.windMax, 0) + ' mph</b> ' + r.dir + ' &middot; gusts ' + tfN(r.gust, 0))
+        + chip('💦', 'Air', tfN(r.hum, 0) + '% humidity &middot; dew pt ' + tfN(r.dew, 0) + '°F<br><span style="color:#9fc8e6;font-size:11px;">☁️ ' + tfN(r.cloud, 0) + '% cloud</span>')
+        + chip('🌿', 'Crop water & heat', 'ET0 ' + fp(r.et) + ' &middot; 🌽 GDD <b>' + r.gdd.toFixed(1) + '</b>')
+        + chip('☀️', 'Sun', tfN(r.solar, 1) + ' MJ/m² &middot; UV ' + tfN(r.uv, 0) + '<br><span style="color:#9fc8e6;font-size:11px;">🌅 ' + r.sunrise + ' &middot; 🌇 ' + r.sunset + '</span>')
+        + chip('🌱', 'Soil moisture <span style="text-transform:none;">(0-1 / 1-3 / 3-9 / 9-27 cm)</span>', r.sm.join(' &middot; ') + '%')
+        + chip('🪱', 'Soil temp <span style="text-transform:none;">(surface / 6 / 18 / 54 cm)</span>', r.stp.join(' &middot; ') + '°F')
+        + (r.mods.length ? chip('🔬', 'Models say', r.mods.join(' &middot; '), true) : '')
+        + '</div></div>';
+    });
+    h += '<div style="font-size:11px;color:#6f9fc0;line-height:1.5;padding:2px 4px 6px;">ℹ️ Soil moisture is the ERA5-Land model estimate, not a probe reading. Snow: the model figure uses a fixed 7:1 snow-to-water ratio; the temperature-based estimate runs about 6:1 near 34°F up to 20:1 in deep cold. Treat snow depth as a range.</div></div>';
+    out.innerHTML = h;
   } catch (e) {
     console.log('text forecast error:', e);
     out.textContent = 'Could not load the text forecast right now.';
