@@ -426,9 +426,11 @@ td:first-child { text-align: left; color: #7ab8d4; }
         <option value="72">72-HR</option>
       </select>
       <button id="mapFullBtn" onclick="toggleMapFull()" title="Full screen map" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9974; FULL SCREEN</button>
+      <button id="alertBtn" onclick="toggleAlerts()" title="NWS watches and warnings" style="background:#0d1520;border:1px solid #2a5278;color:#ffb84d;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9888;&#65039; ALERTS ON</button>
       <span id="mapModeLabel" style="color:#00c8ff;font-size:9px;">CLICK MAP TO DROP PIN</span>
     </div>
   </div>
+  <div id="alertStrip" style="display:none;font-family:monospace;font-size:11px;color:#a9cde6;background:#0d1520;border:1px solid #1e3a5f;padding:7px 10px;margin-bottom:6px;line-height:1.6;"></div>
   <div id="bdStats" style="display:none;font-family:monospace;font-size:11px;color:#a9cde6;background:#0d1520;border:1px solid #1e3a5f;padding:7px 10px;margin-bottom:6px;line-height:1.6;"></div>
   <div id="bdTrend" style="display:none;background:#0d1520;border:1px solid #1e3a5f;padding:8px 10px;margin-bottom:6px;"></div>
   <div id="map"></div>
@@ -5213,6 +5215,222 @@ document.getElementById("plantingDate").value = new Date().toISOString().split("
 // Init map and Supabase auth
 ensureMap();
 initAuth();
+</script>
+<script>
+// ── GPS on open + NWS watches/warnings on the map ──────────────────────
+(function() {
+  var NWS = 'https://api.weather.gov';
+  var st = { on: true, group: null, alerts: [], zoneCache: {}, tok: 0, pt: null, label: null };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function colorFor(ev) {
+    ev = ev || '';
+    if (/Tornado Warning|Severe Thunderstorm Warning|Flash Flood Warning|Blizzard Warning|Ice Storm Warning|Extreme Wind/i.test(ev)) return '#ff2d2d';
+    if (/Warning/i.test(ev)) return '#ff5a36';
+    if (/Watch/i.test(ev)) return '#ffa500';
+    if (/Advisory|Statement|Alert/i.test(ev)) return '#ffd400';
+    return '#7ab8d4';
+  }
+  function jget(url, ms) {
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var t = ctl ? setTimeout(function() { ctl.abort(); }, ms || 12000) : null;
+    return fetch(url, { headers: { 'Accept': 'application/geo+json' }, signal: ctl ? ctl.signal : undefined })
+      .then(function(r) { if (t) clearTimeout(t); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+  function inRing(lat, lon, ring) {
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if (((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  function inPoly(lat, lon, rings) {
+    if (!rings.length || !inRing(lat, lon, rings[0])) return false;
+    for (var k = 1; k < rings.length; k++) if (inRing(lat, lon, rings[k])) return false;
+    return true;
+  }
+  function inGeom(g, lat, lon) {
+    if (!g) return false;
+    if (g.type === 'Polygon') return inPoly(lat, lon, g.coordinates);
+    if (g.type === 'MultiPolygon') return g.coordinates.some(function(p) { return inPoly(lat, lon, p); });
+    return false;
+  }
+  function untilText(p) {
+    var e = p.ends || p.expires; if (!e) return '';
+    var d = new Date(e); if (isNaN(d)) return '';
+    return 'until ' + d.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  }
+  function alertHtml(a) {
+    var p = a.p, c = colorFor(p.event);
+    var desc = String(p.description || '').trim(), ins = String(p.instruction || '').trim();
+    return '<div style="border-left:4px solid ' + c + ';padding:2px 0 2px 8px;margin:0 0 10px 0;">'
+      + '<div style="font-weight:700;font-size:13px;color:' + c + ';">' + esc(p.event) + '</div>'
+      + '<div style="font-size:11px;color:#555;margin:1px 0 4px;">' + esc(untilText(p)) + (p.senderName ? ' &middot; ' + esc(p.senderName) : '') + '</div>'
+      + '<div style="font-size:11px;font-weight:600;margin-bottom:4px;">' + esc(p.headline || '') + '</div>'
+      + '<div style="font-size:11px;margin-bottom:4px;"><b>Area:</b> ' + esc(p.areaDesc || '') + '</div>'
+      + (desc ? '<div style="font-size:11px;white-space:pre-wrap;line-height:1.4;">' + esc(desc) + '</div>' : '')
+      + (ins ? '<div style="font-size:11px;white-space:pre-wrap;line-height:1.4;margin-top:6px;"><b>What to do:</b> ' + esc(ins) + '</div>' : '')
+      + '</div>';
+  }
+  function showAt(latlng) {
+    if (!window.leafletMap) return;
+    var hits = st.alerts.filter(function(a) { return a.geoms.some(function(g) { return inGeom(g, latlng.lat, latlng.lng); }); });
+    if (!hits.length) return;
+    var html = '<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#111;max-height:260px;overflow:auto;">'
+      + hits.map(alertHtml).join('')
+      + '<div style="margin-top:6px;"><a href="javascript:void(0)" onclick="window.__alertDropPin(' + latlng.lat + ',' + latlng.lng + ')" style="font-size:11px;color:#0a6ebd;">&#128205; Add field pin here</a></div></div>';
+    L.popup({ maxWidth: 320, maxHeight: 280 }).setLatLng(latlng).setContent(html).openOn(window.leafletMap);
+  }
+  window.__alertDropPin = function(lat, lon) {
+    try { window.leafletMap.closePopup(); window.leafletMap.fire('click', { latlng: L.latLng(lat, lon) }); } catch (e) {}
+  };
+  function draw() {
+    var map = window.leafletMap; if (!map || typeof L === 'undefined') return;
+    if (st.group) { map.removeLayer(st.group); st.group = null; }
+    if (!st.on || !st.alerts.length) return;
+    if (!map.getPane('alertsPane')) { map.createPane('alertsPane'); map.getPane('alertsPane').style.zIndex = 430; }
+    st.group = L.layerGroup();
+    st.alerts.forEach(function(a) {
+      var c = colorFor(a.p.event);
+      a.geoms.forEach(function(g) {
+        L.geoJSON(g, { pane: 'alertsPane', bubblingMouseEvents: false, style: { color: c, weight: 2, opacity: 0.9, fillColor: c, fillOpacity: 0.14 } })
+          .on('click', function(e) {
+            if (window.bdDrawing) { map.fire('click', { latlng: e.latlng }); return; }
+            showAt(e.latlng);
+          }).addTo(st.group);
+      });
+    });
+    st.group.addTo(map);
+  }
+  function renderStrip() {
+    var el = document.getElementById('alertStrip'); if (!el) return;
+    if (!st.pt) { el.style.display = 'none'; return; }
+    var here = [];
+    st.alerts.forEach(function(a, i) { if (a.geoms.some(function(g) { return inGeom(g, st.pt[0], st.pt[1]); })) here.push([a, i]); });
+    el.style.display = 'block';
+    if (!here.length) {
+      el.innerHTML = '<span style="color:#6f9fc0;">&#9989; No active NWS watches or warnings at this location.</span>';
+      return;
+    }
+    el.innerHTML = '<span style="color:#ffb84d;letter-spacing:1px;">&#9888;&#65039; ACTIVE FOR THIS LOCATION &mdash; TAP FOR DETAILS</span><br>'
+      + here.map(function(h) {
+        var c = colorFor(h[0].p.event);
+        return '<span onclick="window.__alertFocus(' + h[1] + ')" style="display:inline-block;cursor:pointer;margin:4px 6px 0 0;padding:4px 8px;border:1px solid ' + c + ';color:' + c + ';background:#0a1424;">' + esc(h[0].p.event) + ' <span style="color:#9fc8e6;">' + esc(untilText(h[0].p)) + '</span></span>';
+      }).join('');
+  }
+  window.__alertFocus = function(i) {
+    var a = st.alerts[i], map = window.leafletMap; if (!a || !map || !st.pt) return;
+    try {
+      var b = null;
+      a.geoms.forEach(function(g) { var lb = L.geoJSON(g).getBounds(); b = b ? b.extend(lb) : lb; });
+      if (b) map.fitBounds(b, { maxZoom: 9, padding: [20, 20] });
+    } catch (e) {}
+    setTimeout(function() { showAt(L.latLng(st.pt[0], st.pt[1])); }, 350);
+    var ms = document.getElementById('mapSection'); if (ms && ms.scrollIntoView) ms.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  window.toggleAlerts = function() {
+    st.on = !st.on;
+    var b = document.getElementById('alertBtn'); if (b) b.innerHTML = '&#9888;&#65039; ALERTS ' + (st.on ? 'ON' : 'OFF');
+    draw();
+  };
+  async function loadAlerts(lat, lon) {
+    var tok = ++st.tok;
+    st.pt = [lat, lon];
+    var strip = document.getElementById('alertStrip');
+    if (strip) { strip.style.display = 'block'; strip.innerHTML = '<span style="color:#6f9fc0;">Checking NWS watches and warnings...</span>'; }
+    try {
+      var pts = await jget(NWS + '/points/' + lat.toFixed(4) + ',' + lon.toFixed(4));
+      if (tok !== st.tok) return;
+      var rl = pts && pts.properties && pts.properties.relativeLocation && pts.properties.relativeLocation.properties;
+      var state = rl && rl.state;
+      if (rl && st.label === 'gps') {
+        var ln = document.getElementById('locationName');
+        if (ln) ln.textContent = '📍 ' + rl.city + ', ' + rl.state + ' (GPS)';
+      }
+      if (!state) { if (strip) strip.style.display = 'none'; return; }
+      var res = await Promise.all([
+        jget(NWS + '/alerts/active?point=' + lat.toFixed(4) + ',' + lon.toFixed(4)).catch(function() { return { features: [] }; }),
+        jget(NWS + '/alerts/active?area=' + state + '&status=actual', 20000).catch(function() { return { features: [] }; })
+      ]);
+      if (tok !== st.tok) return;
+      var seen = {}, list = [], pointIds = {};
+      (res[0].features || []).forEach(function(f) { pointIds[f.id] = true; });
+      res[0].features.concat(res[1].features || []).forEach(function(f) {
+        if (!f || !f.properties || seen[f.id]) return;
+        var p = f.properties;
+        if (p.status && p.status !== 'Actual') return;
+        var end = p.ends || p.expires; if (end && new Date(end) < new Date()) return;
+        seen[f.id] = true;
+        list.push({ id: f.id, p: p, g: f.geometry || null, zones: p.affectedZones || [], atPoint: !!pointIds[f.id], geoms: [] });
+      });
+      // resolve zone geometry for alerts that have no polygon (most watches/advisories)
+      var need = [], needSet = {};
+      list.sort(function(a, b) { return (b.atPoint ? 1 : 0) - (a.atPoint ? 1 : 0); });
+      list.forEach(function(a) {
+        if (a.g) { a.geoms.push(a.g); return; }
+        a.zones.forEach(function(z) { if (!needSet[z] && !st.zoneCache[z] && need.length < 70) { needSet[z] = 1; need.push(z); } });
+      });
+      var idx = 0;
+      async function worker() {
+        while (idx < need.length) {
+          var z = need[idx++];
+          try { var zj = await jget(z, 10000); st.zoneCache[z] = (zj && zj.geometry) || { type: 'GeometryCollection', geometries: [] }; } catch (e) { st.zoneCache[z] = null; }
+        }
+      }
+      await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+      if (tok !== st.tok) return;
+      list.forEach(function(a) {
+        if (a.g) return;
+        a.zones.forEach(function(z) { var g = st.zoneCache[z]; if (g && (g.type === 'Polygon' || g.type === 'MultiPolygon')) a.geoms.push(g); });
+      });
+      st.alerts = list.filter(function(a) { return a.geoms.length; });
+      draw();
+      renderStrip();
+    } catch (e) {
+      console.log('alerts error:', e);
+      if (strip) strip.style.display = 'none';
+    }
+  }
+  window.loadNwsAlerts = loadAlerts;
+
+  // after every forecast, refresh alerts for that spot
+  var _ff = window.fetchForecast;
+  if (typeof _ff === 'function') {
+    window.fetchForecast = async function(lat, lon, label) {
+      var r = await _ff.apply(this, arguments);
+      var la = parseFloat(lat), lo = parseFloat(lon);
+      if (isFinite(la) && isFinite(lo)) setTimeout(function() { loadAlerts(la, lo); }, 1800);
+      return r;
+    };
+  }
+  // refresh every 10 minutes while the page is open
+  setInterval(function() { if (st.pt && !document.hidden) loadAlerts(st.pt[0], st.pt[1]); }, 600000);
+
+  // GPS on open
+  window.autoGps = function() {
+    if (window.__autoGpsDone) return;
+    window.__autoGpsDone = true;
+    if (typeof currentLat !== 'undefined' && currentLat !== null) return;
+    if (!navigator.geolocation) return;
+    setStatus('Finding your location...');
+    navigator.geolocation.getCurrentPosition(function(p) {
+      if (typeof currentLat !== 'undefined' && currentLat !== null) return;
+      var lat = p.coords.latitude, lon = p.coords.longitude;
+      st.label = 'gps';
+      document.getElementById('cityInput').value = lat.toFixed(4) + ', ' + lon.toFixed(4);
+      fetchForecast(lat, lon, 'My Location');
+    }, function() {
+      setStatus('Tap GPS or enter a location to load your forecast');
+    }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+  };
+  ['showApp', 'tryItOut'].forEach(function(n) {
+    var f = window[n];
+    if (typeof f === 'function') window[n] = function() { var r = f.apply(this, arguments); setTimeout(window.autoGps, 400); return r; };
+  });
+  // manual searches/pins should show their own label, not "GPS"
+  var _run = window.run;
+  if (typeof _run === 'function') window.run = function() { st.label = null; return _run.apply(this, arguments); };
+})();
 </script>
 </body>
 </html>
