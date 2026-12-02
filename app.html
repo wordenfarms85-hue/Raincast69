@@ -399,6 +399,8 @@ td:first-child { text-align: left; color: #7ab8d4; }
       <button id="ndviToggleBtn" onclick="toggleNDVI()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#127807; NDVI OFF</button>
       <button id="naipBtn" onclick="toggleNAIP()" title="1 m aerial NDVI from USDA NAIP, zoom 12+. NOT current: a summer snapshot from the last flight (every 2-3 years)." style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">&#128752; 1m AERIAL &middot; OLD</button>
       <button id="bdDrawBtn" onclick="startBoundaryDraw()" title="Draw this field's boundary: tap the corners on the map" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9998; DRAW BOUNDARY</button>
+      <button id="bdCircleBtn" onclick="startCircleDraw()" title="Draw a center-pivot circle: tap the center, then the edge" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9711; CIRCLE</button>
+      <span id="bdCircleCtl" style="display:none;align-items:center;gap:6px;"><select id="bdSweep" onchange="bdRedrawTemp()" title="How much of the circle" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;"><option value="360">FULL</option><option value="270">3/4</option><option value="180">HALF</option><option value="90">1/4</option></select><input id="bdAcres" type="number" min="1" step="0.1" placeholder="or acres" oninput="bdRedrawTemp()" title="Optional: size the circle by acres instead of the edge tap" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;width:72px;"></span>
       <button id="bdImportBtn" onclick="document.getElementById('bdFile').click()" title="Import a boundary: GeoJSON, KML, or zipped shapefile (Agworld, John Deere, FieldView exports)" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#11014; IMPORT</button>
       <input type="file" id="bdFile" accept=".geojson,.json,.kml,.zip" style="display:none" onchange="importBoundaryFile(this)">
       <button id="bdUndoBtn" onclick="undoBoundaryPoint()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#8630; UNDO</button>
@@ -3591,7 +3593,8 @@ function ensureMap() {
   window.bdUpdateButtons = function() {
     var f = bdActive(), dr = window.bdDrawing;
     function show(id, on) { var e = document.getElementById(id); if (e) e.style.display = on ? 'inline-block' : 'none'; }
-    show('bdDrawBtn', !dr); show('bdImportBtn', !dr);
+    show('bdDrawBtn', !dr); show('bdImportBtn', !dr); show('bdCircleBtn', !dr);
+    var cc = document.getElementById('bdCircleCtl'); if (cc) cc.style.display = (dr && window.bdMode === 'circle') ? 'inline-flex' : 'none';
     show('bdUndoBtn', dr); show('bdDoneBtn', dr); show('bdCancelBtn', dr);
     show('bdRemoveBtn', !dr && !!(f && f.boundary));
     var db = document.getElementById('bdDrawBtn');
@@ -3615,10 +3618,50 @@ function ensureMap() {
     window.bdGroup = g;
   };
 
+  window.bdMode = 'poly';
+  window.bdRedrawTemp = bdRedrawTemp;
+
+  window.bdCircleRing = function(c, e) { // c,e = [lat,lng]; returns ring [[lon,lat],...] or null
+    var kLat = 111320, kLon = 111320 * Math.cos(c[0] * Math.PI / 180);
+    var sweep = parseInt(document.getElementById('bdSweep').value) || 360;
+    var ac = parseFloat(document.getElementById('bdAcres').value);
+    var dx = e ? (e[1] - c[1]) * kLon : 0, dy = e ? (e[0] - c[0]) * kLat : 0;
+    var r = Math.sqrt(dx * dx + dy * dy);
+    if (ac > 0) r = Math.sqrt(ac * 4046.8564224 / (Math.PI * sweep / 360));
+    if (!(r > 1)) return null;
+    var th0 = (e && (dx || dy)) ? Math.atan2(dx, dy) * 180 / Math.PI : 0; // bearing from north, clockwise
+    var ring = [], step = sweep >= 360 ? 5 : 3, a;
+    if (sweep < 360) ring.push([c[1], c[0]]);
+    for (a = 0; a <= sweep; a += step) {
+      var b = (th0 + a) * Math.PI / 180;
+      ring.push([c[1] + r * Math.sin(b) / kLon, c[0] + r * Math.cos(b) / kLat]);
+    }
+    if (sweep < 360) ring.push([c[1], c[0]]); else ring.push(ring[0]);
+    return ring;
+  };
+
+  window.startCircleDraw = function() {
+    var f = bdActive();
+    if (!f) { setStatus('Tap a saved field first, then draw its pivot circle.', ''); return; }
+    window.bdDrawing = true; window.bdMode = 'circle'; window.bdPts = [];
+    if (leafletMap.getZoom() < 15 && f.lat && f.lon) leafletMap.setView([parseFloat(f.lat), parseFloat(f.lon)], 15);
+    leafletMap.getContainer().style.cursor = 'crosshair';
+    bdUpdateButtons();
+    setStatus('Circle for ' + f.name + ': tap the pivot center, then tap the edge. For a partial circle pick FULL/3/4/HALF/1/4: the edge tap sets where it starts and it sweeps clockwise. Or type acres. Then DONE.', 'ok');
+  };
+
   function bdRedrawTemp() {
     if (window.bdTemp) { leafletMap.removeLayer(window.bdTemp); window.bdTemp = null; }
     var g = L.layerGroup();
     var ll = window.bdPts;
+    if (window.bdMode === 'circle') {
+      if (ll.length >= 1) {
+        var cr = bdCircleRing(ll[0], ll[1] || null);
+        if (cr) L.polygon(cr.map(function(q) { return [q[1], q[0]]; }), { color: '#00ffa3', weight: 2, dashArray: '5,5', fillOpacity: 0.12, interactive: false }).addTo(g);
+        L.circleMarker(ll[0], { radius: 5, color: '#fff', weight: 2, fillColor: '#00ffa3', fillOpacity: 1, interactive: false }).addTo(g);
+      }
+      g.addTo(leafletMap); window.bdTemp = g; return;
+    }
     if (ll.length >= 3) L.polygon(ll, { color: '#00ffa3', weight: 2, dashArray: '5,5', fillOpacity: 0.12, interactive: false }).addTo(g);
     else if (ll.length === 2) L.polyline(ll, { color: '#00ffa3', weight: 2, dashArray: '5,5', interactive: false }).addTo(g);
     ll.forEach(function(p) { L.circleMarker(p, { radius: 5, color: '#fff', weight: 2, fillColor: '#00ffa3', fillOpacity: 1, interactive: false }).addTo(g); });
@@ -3629,22 +3672,33 @@ function ensureMap() {
   window.startBoundaryDraw = function() {
     var f = bdActive();
     if (!f) { setStatus('Tap a saved field first, then draw its boundary.', ''); return; }
-    window.bdDrawing = true; window.bdPts = [];
+    window.bdDrawing = true; window.bdMode = 'poly'; window.bdPts = [];
     if (leafletMap.getZoom() < 15 && f.lat && f.lon) leafletMap.setView([parseFloat(f.lat), parseFloat(f.lon)], 16);
     leafletMap.getContainer().style.cursor = 'crosshair';
     bdUpdateButtons();
     setStatus('Drawing ' + f.name + ': tap each corner of the field, then DONE (3+ corners).', 'ok');
   };
-  window.addBoundaryPoint = function(ll) { window.bdPts.push([ll.lat, ll.lng]); bdRedrawTemp(); };
+  window.addBoundaryPoint = function(ll) {
+    if (window.bdMode === 'circle' && window.bdPts.length >= 2) window.bdPts[1] = [ll.lat, ll.lng];
+    else window.bdPts.push([ll.lat, ll.lng]);
+    bdRedrawTemp();
+  };
   window.undoBoundaryPoint = function() { window.bdPts.pop(); bdRedrawTemp(); };
   window.cancelBoundaryDraw = function() {
-    window.bdDrawing = false; window.bdPts = [];
+    window.bdDrawing = false; window.bdPts = []; window.bdMode = 'poly';
     if (window.bdTemp) { leafletMap.removeLayer(window.bdTemp); window.bdTemp = null; }
     leafletMap.getContainer().style.cursor = '';
     bdUpdateButtons();
     setStatus('Boundary drawing cancelled.', '');
   };
   window.finishBoundaryDraw = function() {
+    if (window.bdMode === 'circle') {
+      var cring = bdCircleRing(window.bdPts[0] || [0, 0], window.bdPts[1] || null);
+      if (!window.bdPts.length || !cring) { setStatus('Tap the center, then the edge (or type acres).', ''); return; }
+      window.cancelBoundaryDraw();
+      saveBoundary(cring, 'drawn');
+      return;
+    }
     if (window.bdPts.length < 3) { setStatus('Need at least 3 corners.', ''); return; }
     var ring = window.bdPts.map(function(p) { return [p[1], p[0]]; });
     window.cancelBoundaryDraw();
