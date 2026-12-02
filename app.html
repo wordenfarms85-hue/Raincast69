@@ -2090,6 +2090,8 @@ async function addTag() {
 async function loadField(i) {
   activeField = i;
   var f = fields[i];
+  // Fly the map to the field right away (does not wait on the forecast)
+  try { var flat = parseFloat(f.lat), flon = parseFloat(f.lon); if (isFinite(flat) && isFinite(flon)) { ensureMap(); leafletMap.setView([flat, flon], 14); setTimeout(function(){ leafletMap.invalidateSize(); }, 200); } } catch (e) { console.log('map fly error:', e); }
   // Clear hybrid immediately so previous field hybrid does not bleed through
   selectedHybrid = null;
   clearHybrid();
