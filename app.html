@@ -267,6 +267,9 @@ td:first-child { text-align: left; color: #7ab8d4; }
 /* Map */
 #mapSection { margin-bottom: 20px; }
 #map { width:100%; height:340px; border:1px solid #2a5278; background:#0d1520; cursor:crosshair; }
+#mapSection.map-full { position:fixed; top:0; left:0; right:0; bottom:0; z-index:9000; margin:0; padding:8px 10px; background:#0a0e14; display:flex; flex-direction:column; overflow:auto; box-sizing:border-box; }
+#mapSection.map-full #map { flex:1 1 auto; height:auto; min-height:200px; }
+#mapSection.map-full .map-hint { display:none; }
 .map-hint { font-size:9px; color:#7ab8d4; letter-spacing:1px; margin-top:5px; text-align:center; }
 .leaflet-popup-content-wrapper { background:#0d1520 !important; border:1px solid #00c8ff !important; border-radius:2px !important; box-shadow:0 0 16px rgba(0,200,255,0.2) !important; color:#cde !important; }
 .leaflet-popup-tip { background:#0d1520 !important; }
@@ -419,6 +422,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
         <option value="48">48-HR</option>
         <option value="72">72-HR</option>
       </select>
+      <button id="mapFullBtn" onclick="toggleMapFull()" title="Full screen map" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9974; FULL SCREEN</button>
       <span id="mapModeLabel" style="color:#00c8ff;font-size:9px;">CLICK MAP TO DROP PIN</span>
     </div>
   </div>
@@ -4033,6 +4037,22 @@ function ensureMap() {
     await Promise.all([worker(), worker(), worker(), worker()]);
     if (window.bdTrendOn && bdActive() === f) { window.bdTrendCache[ckey] = pts; bdDrawTrend(box, f, pts, savi, true); }
   };
+
+  // ─── Full screen map ───
+  window.toggleMapFull = function() {
+    var sec = document.getElementById('mapSection'), btn = document.getElementById('mapFullBtn');
+    if (!sec) return;
+    var on = !sec.classList.contains('map-full');
+    sec.classList.toggle('map-full', on);
+    document.body.style.overflow = on ? 'hidden' : '';
+    if (btn) btn.innerHTML = on ? '&#10005; EXIT FULL SCREEN' : '&#9974; FULL SCREEN';
+    setTimeout(function() { if (leafletMap) leafletMap.invalidateSize(); }, 80);
+    setTimeout(function() { if (leafletMap) leafletMap.invalidateSize(); }, 400);
+  };
+  document.addEventListener('keydown', function(e) {
+    var sec = document.getElementById('mapSection');
+    if (e.key === 'Escape' && sec && sec.classList.contains('map-full')) window.toggleMapFull();
+  });
 
   // Click to drop pin
   leafletMap.on("click", function(e) {
