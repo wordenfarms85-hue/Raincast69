@@ -5432,5 +5432,78 @@ initAuth();
   if (typeof _run === 'function') window.run = function() { st.label = null; return _run.apply(this, arguments); };
 })();
 </script>
+<script>
+// -- Imagery date badge on the map ------------------------------------------
+(function() {
+  var STAC = 'https://planetarycomputer.microsoft.com/api/stac/v1/search';
+  var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var ctl = null, el = null, tok = 0, timer = null;
+  function fmt(iso) { var d = new Date(iso); return MON[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + d.getUTCFullYear(); }
+  function ago(iso) {
+    var n = Math.round((Date.now() - new Date(iso).getTime()) / 86400000);
+    return n <= 0 ? 'today' : n === 1 ? '1 day old' : n + ' days old';
+  }
+  function windowRange() {
+    var key = window.ndviDate || 'latest';
+    if (key === 'latest') return new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10) + 'T00:00:00Z/..';
+    var y = parseInt(key.slice(0, 4)), m = parseInt(key.slice(5, 7)), s0, e0;
+    if (key.length === 10) { s0 = Date.UTC(y, m - 1, parseInt(key.slice(8, 10))); e0 = s0 + 7 * 86400000; }
+    else { s0 = Date.UTC(y, m - 1, 1); e0 = Date.UTC(y, m, 1); }
+    return new Date(s0).toISOString().slice(0, 10) + 'T00:00:00Z/' + new Date(e0).toISOString().slice(0, 10) + 'T00:00:00Z';
+  }
+  function ensure() {
+    if (el || !window.leafletMap || typeof L === 'undefined') return !!el;
+    ctl = L.control({ position: 'bottomleft' });
+    ctl.onAdd = function() {
+      var d = L.DomUtil.create('div', 'imgDateBadge');
+      d.style.cssText = 'display:none;background:rgba(5,12,20,.88);border:1px solid #2a5278;color:#e8f4ff;font:11px/1.4 monospace;padding:5px 9px;letter-spacing:.5px;max-width:230px;pointer-events:none;';
+      L.DomEvent.disableClickPropagation(d);
+      el = d; return d;
+    };
+    ctl.addTo(window.leafletMap);
+    window.leafletMap.on('moveend', schedule);
+    return true;
+  }
+  function show(html) { if (!ensure()) return; el.innerHTML = html; el.style.display = html ? 'block' : 'none'; }
+  async function search(body) {
+    var r = await fetch(STAC, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return (await r.json()).features || [];
+  }
+  async function update() {
+    if (!ensure()) return;
+    var my = ++tok, map = window.leafletMap, c = map.getCenter(), z = map.getZoom();
+    var pt = { type: 'Point', coordinates: [c.lng, c.lat] };
+    try {
+      if (window.naipOn) {
+        if (z < 12) { show('&#128752; 1m AERIAL<br><span style="color:#7ab8d4">zoom in to 12+ to see it</span>'); return; }
+        var f = await search({ collections: ['naip'], intersects: pt, sortby: [{ field: 'datetime', direction: 'desc' }], limit: 1 });
+        if (my !== tok) return;
+        show(f.length ? '&#128752; <b>AERIAL FLIGHT ' + fmt(f[0].properties.datetime) + '</b><br><span style="color:#ffb84d">NOT current &middot; ' + (new Date().getUTCFullYear() - new Date(f[0].properties.datetime).getUTCFullYear()) + ' yr old</span>' : '&#128752; No aerial coverage here');
+        return;
+      }
+      if (window.ndviOn) {
+        if (z < 11) { show('&#127807; NDVI 500m &middot; VIIRS 8-day composite<br><span style="color:#7ab8d4">zoom in to 11+ for 10m scenes</span>'); return; }
+        var feats = await search({ collections: ['sentinel-2-l2a'], intersects: pt, datetime: windowRange(),
+          query: { 'eo:cloud_cover': { lt: 30 } }, sortby: [{ field: 'datetime', direction: 'desc' }], limit: 5 });
+        if (my !== tok) return;
+        if (!feats.length) { show('&#127807; NDVI &middot; no clear scene here in this window<br><span style="color:#7ab8d4">cloud or no satellite pass</span>'); return; }
+        var newest = feats[0].properties.datetime, oldest = feats[feats.length - 1].properties.datetime;
+        var same = fmt(newest) === fmt(oldest);
+        show('&#127807; <b>IMAGERY ' + fmt(newest) + '</b>' + (same ? '' : '<br><span style="color:#7ab8d4">gaps filled from as far back as ' + fmt(oldest) + '</span>')
+          + '<br><span style="color:#7ab8d4">Sentinel-2 &middot; ' + ago(newest) + '</span>');
+        return;
+      }
+      show('');
+    } catch (e) { console.log('imagery date error:', e); if (my === tok) show(''); }
+  }
+  function schedule() { clearTimeout(timer); timer = setTimeout(update, 600); }
+  window.updateImageryDate = schedule;
+  ['toggleNDVI', 'toggleNAIP', 'setNDVIDate', 'toggleNDVIIndex', 'toggleSharpen'].forEach(function(n) {
+    var f = window[n];
+    if (typeof f === 'function') window[n] = function() { var r = f.apply(this, arguments); schedule(); setTimeout(schedule, 1800); return r; };
+  });
+})();
+</script>
 </body>
 </html>
