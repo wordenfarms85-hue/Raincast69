@@ -408,6 +408,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
       <button id="bdCancelBtn" onclick="cancelBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10005; CANCEL</button>
       <button id="bdRemoveBtn" onclick="removeBoundary()" title="Remove this field's boundary" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">REMOVE BOUNDARY</button>
       <button id="bdOnlyBtn" onclick="toggleFieldOnly()" title="Dim everything outside the active field so only its imagery shows" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9703; FIELD ONLY OFF</button>
+      <button id="bdTrendBtn" onclick="toggleTrend()" title="Chart this field's NDVI every two weeks over the last year" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#128200; SEASON TREND</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
       <button id="ndviSharpBtn" onclick="toggleSharpen()" title="Smooths and sharpens the 10m image to look like ~3m. AI-style enhancement, NOT measured data." style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10024; SHARPEN OFF</button>
       <button id="ndviIndexBtn" onclick="toggleNDVIIndex()" title="Switch index: NDVI or SAVI" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">NDVI</button>
@@ -422,6 +423,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
     </div>
   </div>
   <div id="bdStats" style="display:none;font-family:monospace;font-size:11px;color:#a9cde6;background:#0d1520;border:1px solid #1e3a5f;padding:7px 10px;margin-bottom:6px;line-height:1.6;"></div>
+  <div id="bdTrend" style="display:none;background:#0d1520;border:1px solid #1e3a5f;padding:8px 10px;margin-bottom:6px;"></div>
   <div id="map"></div>
   <div class="map-hint">&#x1F4CD; Tap anywhere on map to place a field pin &bull; Tap existing pin to load that field</div>
 </div>
@@ -3604,6 +3606,7 @@ function ensureMap() {
     show('bdUndoBtn', dr); show('bdDoneBtn', dr); show('bdCancelBtn', dr);
     show('bdRemoveBtn', !dr && !!(f && f.boundary));
     show('bdOnlyBtn', !dr && !!(f && f.boundary));
+    show('bdTrendBtn', !dr && !!(f && f.boundary));
     var db = document.getElementById('bdDrawBtn');
     if (db) db.innerHTML = '&#9998; ' + (f && f.boundary ? 'REDRAW' : 'DRAW') + ' BOUNDARY';
   };
@@ -3897,6 +3900,139 @@ function ensureMap() {
       + '<span style="color:#7ab8d4;">' + Math.round(res.weak * 100) + '% of the field is weaker than average by more than 1 SD &middot; '
       + ndviDateLabel() + '</span>';
   }
+
+  // ─── QPE hover: rainfall total under the cursor (desktop) ───
+  (function() {
+    var tip = null, busy = false, lastT = 0, seq = 0;
+    function mkTip() {
+      if (tip) return tip;
+      tip = document.createElement('div');
+      tip.style.cssText = 'position:absolute;z-index:1000;pointer-events:none;background:#0d1520;border:1px solid #00ffa3;color:#00ffa3;font:bold 11px monospace;padding:3px 7px;display:none;white-space:nowrap;';
+      leafletMap.getContainer().appendChild(tip);
+      return tip;
+    }
+    async function probe(lat, lon, hours) {
+      var geom = encodeURIComponent(JSON.stringify({x: lon, y: lat, spatialReference: {wkid: 4326}}));
+      var url = 'https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer/identify?f=json&geometry=' + geom
+        + '&geometryType=esriGeometryPoint&returnGeometry=false&returnCatalogItems=true&returnPixelValues=true';
+      var d = await (await fetch(url)).json();
+      var want = 'conus_QPE_' + (hours < 10 ? '0' + hours : hours) + 'H';
+      var feats = (d.catalogItems && d.catalogItems.features) || [], vals = (d.properties && d.properties.Values) || [];
+      for (var i = 0; i < feats.length; i++) if (feats[i].attributes && feats[i].attributes.name === want && vals[i] !== undefined) { var mm = parseFloat(vals[i]); return (!isNaN(mm) && mm >= 0) ? mm / 25.4 : null; }
+      return null;
+    }
+    leafletMap.on('mouseout', function() { if (tip) tip.style.display = 'none'; seq++; });
+    leafletMap.on('mousemove', function(e) {
+      if (!window.qpeOn || window.bdDrawing || (e.originalEvent && e.originalEvent.pointerType === 'touch')) { if (tip) tip.style.display = 'none'; return; }
+      var now = Date.now();
+      if (busy || now - lastT < 350) return;
+      busy = true; lastT = now;
+      var my = ++seq, sel = document.getElementById('qpeWindow'), hours = sel ? parseInt(sel.value) : 24;
+      probe(e.latlng.lat, e.latlng.lng, hours).then(function(v) {
+        busy = false;
+        if (my !== seq || !window.qpeOn) return;
+        var el = mkTip();
+        if (v === null) { el.style.display = 'none'; return; }
+        el.textContent = v.toFixed(2) + '" · ' + hours + '-HR';
+        el.style.left = (e.containerPoint.x + 14) + 'px'; el.style.top = (e.containerPoint.y + 14) + 'px';
+        el.style.display = 'block';
+      }).catch(function() { busy = false; });
+    });
+  })();
+
+  // ─── SEASON TREND: field-average NDVI/SAVI every 14 days for the last 12 months ───
+  window.bdTrendOn = false; window.bdTrendCache = {};
+
+  async function bdFieldMean(f, searchId, savi, zStart) {
+    var ring = f.boundary.coordinates[0];
+    var lo = savi ? -0.1 : -0.2, hi = savi ? 0.7 : 0.8;
+    var expr = encodeURIComponent(savi ? '((B08-B04)/(B08+B04+3000))*1.5' : '(B08-B04)/(B08+B04)');
+    var minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
+    ring.forEach(function(c) { minLon = Math.min(minLon, c[0]); maxLon = Math.max(maxLon, c[0]); minLat = Math.min(minLat, c[1]); maxLat = Math.max(maxLat, c[1]); });
+    function wx(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
+    function wy(lat, z) { var r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z); }
+    var z = zStart, x0, x1, y0, y1;
+    for (; z >= 10; z--) {
+      x0 = Math.floor(wx(minLon, z)); x1 = Math.floor(wx(maxLon, z)); y0 = Math.floor(wy(maxLat, z)); y1 = Math.floor(wy(minLat, z));
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 12) break;
+    }
+    var nx = x1 - x0 + 1, ny = y1 - y0 + 1;
+    var cv = document.createElement('canvas'); cv.width = nx * 256; cv.height = ny * 256;
+    var cx = cv.getContext('2d', { willReadFrequently: true }), jobs = [];
+    for (var ty = 0; ty < ny; ty++) for (var tx = 0; tx < nx; tx++) (function(tx, ty) {
+      var u = 'https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + searchId + '/tiles/WebMercatorQuad/' + z + '/' + (x0 + tx) + '/' + (y0 + ty)
+        + '@1x.png?collection=sentinel-2-l2a&assets=B04&assets=B08&expression=' + expr + '&asset_as_band=true&rescale=' + lo + ',' + hi + '&pixel_selection=first';
+      jobs.push(fetch(u).then(function(r) { return r.ok ? r.blob() : null; }).then(function(b) { return b ? createImageBitmap(b) : null; })
+        .then(function(bm) { if (bm) cx.drawImage(bm, tx * 256, ty * 256); }).catch(function() {}));
+    })(tx, ty);
+    await Promise.all(jobs);
+    var mc = document.createElement('canvas'); mc.width = cv.width; mc.height = cv.height;
+    var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.beginPath();
+    ring.forEach(function(c, i) { var px = (wx(c[0], z) - x0) * 256, py = (wy(c[1], z) - y0) * 256; if (i) mx.lineTo(px, py); else mx.moveTo(px, py); });
+    mx.closePath(); mx.fill();
+    var img = cx.getImageData(0, 0, cv.width, cv.height).data, msk = mx.getImageData(0, 0, mc.width, mc.height).data;
+    var s = 0, n = 0;
+    for (var i = 0; i < img.length; i += 4) if (msk[i + 3] > 200 && img[i + 3] > 0) { s += img[i] / 255 * (hi - lo) + lo; n++; }
+    return n >= 5 ? s / n : null;
+  }
+
+  async function bdRegisterWindow(startMs, endMs) {
+    var body = {
+      collections: ['sentinel-2-l2a'], 'filter-lang': 'cql2-json',
+      filter: { op: 'and', args: [{ op: '<', args: [{ property: 'eo:cloud_cover' }, 30] },
+        { op: '>=', args: [{ property: 'datetime' }, new Date(startMs).toISOString().slice(0, 10) + 'T00:00:00Z'] },
+        { op: '<', args: [{ property: 'datetime' }, new Date(endMs).toISOString().slice(0, 10) + 'T00:00:00Z'] }] },
+      sortby: [{ field: 'datetime', direction: 'desc' }]
+    };
+    var r = await fetch('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var d = await r.json();
+    return d.searchid || null;
+  }
+
+  function bdDrawTrend(box, f, pts, savi, done) {
+    var W = 600, H = 190, L0 = 34, R0 = 10, T0 = 12, B0 = 28, nm = savi ? 'SAVI' : 'NDVI';
+    var ymin = 0, ymax = 0.9, n = pts.length;
+    function X(i) { return L0 + (W - L0 - R0) * i / Math.max(1, n - 1); }
+    function Y(v) { return T0 + (H - T0 - B0) * (1 - (Math.max(ymin, Math.min(ymax, v)) - ymin) / (ymax - ymin)); }
+    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="display:block;font-family:monospace;">';
+    [0, 0.3, 0.6, 0.9].forEach(function(v) { s += '<line x1="' + L0 + '" x2="' + (W - R0) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#1e3a5f" stroke-width="1"/><text x="' + (L0 - 5) + '" y="' + (Y(v) + 3) + '" fill="#7ab8d4" font-size="9" text-anchor="end">' + v.toFixed(1) + '</text>'; });
+    var lastMon = -1;
+    pts.forEach(function(p, i) { var d = new Date(p.t), m = d.getUTCMonth(); if (m !== lastMon) { lastMon = m; s += '<text x="' + X(i) + '" y="' + (H - 10) + '" fill="#7ab8d4" font-size="9" text-anchor="middle">' + ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][m] + '</text>'; } });
+    var seg = [];
+    function flush() { if (seg.length > 1) s += '<polyline fill="none" stroke="#00ffa3" stroke-width="2" points="' + seg.join(' ') + '"/>'; seg = []; }
+    pts.forEach(function(p, i) { if (p.v === null || p.v === undefined) { flush(); return; } seg.push(X(i).toFixed(1) + ',' + Y(p.v).toFixed(1)); });
+    flush();
+    pts.forEach(function(p, i) { if (p.v === null || p.v === undefined) return; s += '<circle cx="' + X(i).toFixed(1) + '" cy="' + Y(p.v).toFixed(1) + '" r="3.5" fill="#00ffa3"><title>' + new Date(p.t).toISOString().slice(0, 10) + ' · ' + nm + ' ' + p.v.toFixed(2) + '</title></circle>'; });
+    s += '</svg>';
+    box.innerHTML = '<div style="font:11px monospace;color:#a9cde6;margin-bottom:4px;"><span style="color:#fff;font-weight:bold;">' + f.name + '</span> &middot; ' + nm + ' field average, every 2 weeks, last 12 months'
+      + (done ? '' : ' &middot; <span style="color:#ffb300;">loading ' + pts.filter(function(p) { return p.done; }).length + '/' + n + '...</span>') + '</div>' + s
+      + '<div style="font:9px monospace;color:#3a6a94;margin-top:2px;">Gaps = no clear scene (cloud or no pass) in that 2-week window. Tap a dot for the value.</div>';
+  }
+
+  window.toggleTrend = async function() {
+    var f = bdActive(), box = document.getElementById('bdTrend'), btn = document.getElementById('bdTrendBtn');
+    if (window.bdTrendOn) { window.bdTrendOn = false; box.style.display = 'none'; if (btn) { btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278'; } return; }
+    if (!f || !f.boundary) { setStatus('Draw or import a boundary for this field first.', ''); return; }
+    window.bdTrendOn = true; box.style.display = 'block';
+    if (btn) { btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3'; }
+    var savi = window.ndviIndex === 'savi';
+    var day = 14 * 86400000, now = new Date(), end0 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) + 86400000;
+    var pts = [];
+    for (var i = 25; i >= 0; i--) pts.push({ t: end0 - (i + 1) * day, e: end0 - i * day, v: null, done: false });
+    var ckey = (f.id || f.name) + '|' + f.boundary.coordinates[0].length + '|' + (savi ? 's' : 'n') + '|' + new Date(pts[pts.length - 1].t).toISOString().slice(0, 10);
+    if (window.bdTrendCache[ckey]) { bdDrawTrend(box, f, window.bdTrendCache[ckey], savi, true); return; }
+    bdDrawTrend(box, f, pts, savi, false);
+    var next = 0;
+    async function worker() {
+      while (window.bdTrendOn && bdActive() === f) {
+        var k = next++; if (k >= pts.length) return;
+        try { var sid = await bdRegisterWindow(pts[k].t, pts[k].e); pts[k].v = sid ? await bdFieldMean(f, sid, savi, 13) : null; } catch (e) { pts[k].v = null; }
+        pts[k].done = true; bdDrawTrend(box, f, pts, savi, false);
+      }
+    }
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    if (window.bdTrendOn && bdActive() === f) { window.bdTrendCache[ckey] = pts; bdDrawTrend(box, f, pts, savi, true); }
+  };
 
   // Click to drop pin
   leafletMap.on("click", function(e) {
