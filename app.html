@@ -533,6 +533,12 @@ td:first-child { text-align: left; color: #7ab8d4; }
   </div>
 </div>
 
+<!-- In-season panels toggle -->
+<div id="seasonBar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+  <div class="section-title" style="margin:0;">&#127805; CROP SEASON PANELS &middot; CROP, PLANTING, HYBRID, GROWTH STAGE</div>
+  <button id="seasonToggleBtn" onclick="toggleSeasonPanels()" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;">HIDE</button>
+</div>
+<div id="seasonWrap">
 <!-- Crop selector -->
 <div id="cropPanel">
   <div class="section-title">CROP</div>
@@ -593,6 +599,18 @@ td:first-child { text-align: left; color: #7ab8d4; }
   <div id="stageInfo"></div>
 </div>
 
+</div>
+<script>
+window.toggleSeasonPanels = function(force) {
+  var w = document.getElementById('seasonWrap'), b = document.getElementById('seasonToggleBtn');
+  if (!w || !b) return;
+  var hide = (typeof force === 'boolean') ? force : (w.style.display !== 'none');
+  w.style.display = hide ? 'none' : '';
+  b.textContent = hide ? 'SHOW' : 'HIDE';
+  try { localStorage.setItem('agricastSeasonHidden', hide ? '1' : '0'); } catch (e) {}
+};
+(function() { try { if (localStorage.getItem('agricastSeasonHidden') === '1') window.toggleSeasonPanels(true); } catch (e) {} })();
+</script>
 <!-- Model total cards -->
 <div class="cards" id="cards" style="display:none"></div>
 
