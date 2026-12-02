@@ -407,6 +407,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
       <button id="bdDoneBtn" onclick="finishBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10003; DONE</button>
       <button id="bdCancelBtn" onclick="cancelBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10005; CANCEL</button>
       <button id="bdRemoveBtn" onclick="removeBoundary()" title="Remove this field's boundary" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">REMOVE BOUNDARY</button>
+      <button id="bdOnlyBtn" onclick="toggleFieldOnly()" title="Dim everything outside the active field so only its imagery shows" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9703; FIELD ONLY OFF</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
       <button id="ndviSharpBtn" onclick="toggleSharpen()" title="Smooths and sharpens the 10m image to look like ~3m. AI-style enhancement, NOT measured data." style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10024; SHARPEN OFF</button>
       <button id="ndviIndexBtn" onclick="toggleNDVIIndex()" title="Switch index: NDVI or SAVI" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">NDVI</button>
@@ -420,6 +421,7 @@ td:first-child { text-align: left; color: #7ab8d4; }
       <span id="mapModeLabel" style="color:#00c8ff;font-size:9px;">CLICK MAP TO DROP PIN</span>
     </div>
   </div>
+  <div id="bdStats" style="display:none;font-family:monospace;font-size:11px;color:#a9cde6;background:#0d1520;border:1px solid #1e3a5f;padding:7px 10px;margin-bottom:6px;line-height:1.6;"></div>
   <div id="map"></div>
   <div class="map-hint">&#x1F4CD; Tap anywhere on map to place a field pin &bull; Tap existing pin to load that field</div>
 </div>
@@ -3439,6 +3441,7 @@ function ensureMap() {
       var sl = document.getElementById('ndviOpacity');
       window.setNDVIStrength(sl ? sl.value : 80);
       setStatus('10m Sentinel-2 from zoom 11 in. ' + ndviDateLabel() + ' The 500m layer stays on latest.', 'ok');
+      window.scheduleFieldNDVI();
     }).catch(function(e) {
       console.log('Sentinel date error:', e);
       setStatus('Could not load that month right now.', '');
@@ -3475,6 +3478,7 @@ function ensureMap() {
     setStatus(window.ndviIndex === 'savi'
       ? 'SAVI: soil-adjusted index, better on young or sparse crops. 10m from zoom 11 in (500m zoomed out stays NDVI).'
       : 'NDVI: standard greenness index. 10m from zoom 11 in.', 'ok');
+    window.scheduleFieldNDVI();
   };
 
   window.setNDVIStrength = function(v) {
@@ -3511,6 +3515,7 @@ function ensureMap() {
         window.ndviS2Layer.addTo(leafletMap);
         window.setNDVIStrength(nsl ? nsl.value : 80);
         setStatus('NDVI on: Sentinel-2 10m from zoom 11 in, NASA 500m zoomed out. ' + ndviDateLabel(), 'ok');
+        window.scheduleFieldNDVI();
       }).catch(function(e) {
         console.log('Sentinel NDVI error:', e);
         setStatus('10m NDVI unavailable right now. Showing NASA 500m.', '');
@@ -3521,6 +3526,7 @@ function ensureMap() {
       window.ndviOn = false;
       btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278';
       btn.textContent = '🌿 NDVI OFF';
+      bdHideStats();
       if (nsl && !window.naipOn) nsl.style.display = 'none';
       var nib2 = document.getElementById('ndviIndexBtn'); if (nib2) nib2.style.display = 'none';
       var nsb2 = document.getElementById('ndviSharpBtn'); if (nsb2) nsb2.style.display = 'none';
@@ -3597,6 +3603,7 @@ function ensureMap() {
     var cc = document.getElementById('bdCircleCtl'); if (cc) cc.style.display = (dr && window.bdMode === 'circle') ? 'inline-flex' : 'none';
     show('bdUndoBtn', dr); show('bdDoneBtn', dr); show('bdCancelBtn', dr);
     show('bdRemoveBtn', !dr && !!(f && f.boundary));
+    show('bdOnlyBtn', !dr && !!(f && f.boundary));
     var db = document.getElementById('bdDrawBtn');
     if (db) db.innerHTML = '&#9998; ' + (f && f.boundary ? 'REDRAW' : 'DRAW') + ' BOUNDARY';
   };
@@ -3616,6 +3623,7 @@ function ensureMap() {
     });
     g.addTo(leafletMap);
     window.bdGroup = g;
+    bdApplyMask();
   };
 
   window.bdMode = 'poly';
@@ -3799,6 +3807,96 @@ function ensureMap() {
       setStatus('Could not read that file. Try GeoJSON, KML, or a zipped shapefile in lat/lon (WGS84).', '');
     }
   };
+
+  // ─── FIELD ONLY mask + per-field NDVI stats (computed from Sentinel-2 tiles, clipped to the boundary) ───
+  window.bdMaskOn = false; window.bdMask = null; window.bdStatsCache = {}; window.bdStatsTimer = null;
+
+  function bdApplyMask() {
+    if (window.bdMask) { leafletMap.removeLayer(window.bdMask); window.bdMask = null; }
+    var f = bdActive();
+    var btn = document.getElementById('bdOnlyBtn');
+    if (btn) { btn.innerHTML = '&#9703; FIELD ONLY ' + (window.bdMaskOn ? 'ON' : 'OFF'); btn.style.color = window.bdMaskOn ? '#00ffa3' : '#7ab8d4'; btn.style.borderColor = window.bdMaskOn ? '#00ffa3' : '#2a5278'; }
+    if (!window.bdMaskOn || !f || !f.boundary) return;
+    var hole = f.boundary.coordinates[0].map(function(c) { return [c[1], c[0]]; });
+    window.bdMask = L.polygon([[[-85, -180], [-85, 180], [85, 180], [85, -180]], hole], { stroke: false, fillColor: '#05080d', fillOpacity: 0.9, interactive: false }).addTo(leafletMap);
+    if (window.bdGroup) window.bdGroup.eachLayer(function(l) { if (l.bringToFront) l.bringToFront(); });
+  }
+
+  window.toggleFieldOnly = function() {
+    var f = bdActive();
+    if (!f || !f.boundary) { setStatus('Draw or import a boundary for this field first.', ''); return; }
+    window.bdMaskOn = !window.bdMaskOn;
+    bdApplyMask();
+  };
+
+  window.scheduleFieldNDVI = function() {
+    clearTimeout(window.bdStatsTimer);
+    window.bdStatsTimer = setTimeout(function() { computeFieldNDVI().catch(function(e) { console.log('field NDVI error:', e); }); }, 700);
+  };
+
+  function bdHideStats() { var s = document.getElementById('bdStats'); if (s) s.style.display = 'none'; }
+
+  async function computeFieldNDVI() {
+    var f = bdActive(), box = document.getElementById('bdStats');
+    if (!box) return;
+    if (!f || !f.boundary || !window.ndviOn || !window.ndviSearchId) { bdHideStats(); return; }
+    var savi = window.ndviIndex === 'savi';
+    var ring = f.boundary.coordinates[0];
+    var key = (f.id || f.name) + '|' + ring.length + '|' + ring[0][0] + '|' + window.ndviSearchId + '|' + window.ndviIndex;
+    var res = window.bdStatsCache[key];
+    if (!res) {
+      box.style.display = 'block';
+      box.textContent = f.name + ': reading ' + (savi ? 'SAVI' : 'NDVI') + ' inside the boundary...';
+      var lo = savi ? -0.1 : -0.2, hi = savi ? 0.7 : 0.8;
+      var expr = encodeURIComponent(savi ? '((B08-B04)/(B08+B04+3000))*1.5' : '(B08-B04)/(B08+B04)');
+      var minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
+      ring.forEach(function(c) { minLon = Math.min(minLon, c[0]); maxLon = Math.max(maxLon, c[0]); minLat = Math.min(minLat, c[1]); maxLat = Math.max(maxLat, c[1]); });
+      function wx(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
+      function wy(lat, z) { var r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z); }
+      var z = 14, x0, x1, y0, y1;
+      for (; z >= 11; z--) {
+        x0 = Math.floor(wx(minLon, z)); x1 = Math.floor(wx(maxLon, z));
+        y0 = Math.floor(wy(maxLat, z)); y1 = Math.floor(wy(minLat, z));
+        if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 25) break;
+      }
+      var nx = x1 - x0 + 1, ny = y1 - y0 + 1;
+      var cv = document.createElement('canvas'); cv.width = nx * 256; cv.height = ny * 256;
+      var cx = cv.getContext('2d', { willReadFrequently: true });
+      var jobs = [];
+      for (var ty = 0; ty < ny; ty++) for (var tx = 0; tx < nx; tx++) (function(tx, ty) {
+        var u = 'https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + window.ndviSearchId + '/tiles/WebMercatorQuad/' + z + '/' + (x0 + tx) + '/' + (y0 + ty)
+          + '@1x.png?collection=sentinel-2-l2a&assets=B04&assets=B08&expression=' + expr + '&asset_as_band=true&rescale=' + lo + ',' + hi + '&pixel_selection=first';
+        jobs.push(fetch(u).then(function(r) { return r.ok ? r.blob() : null; }).then(function(b) { return b ? createImageBitmap(b) : null; })
+          .then(function(bm) { if (bm) cx.drawImage(bm, tx * 256, ty * 256); }).catch(function() {}));
+      })(tx, ty);
+      await Promise.all(jobs);
+      var mc = document.createElement('canvas'); mc.width = cv.width; mc.height = cv.height;
+      var mx = mc.getContext('2d');
+      mx.fillStyle = '#fff'; mx.beginPath();
+      ring.forEach(function(c, i) { var px = (wx(c[0], z) - x0) * 256, py = (wy(c[1], z) - y0) * 256; if (i) mx.lineTo(px, py); else mx.moveTo(px, py); });
+      mx.closePath(); mx.fill();
+      var img = cx.getImageData(0, 0, cv.width, cv.height).data, msk = mx.getImageData(0, 0, mc.width, mc.height).data;
+      var vals = [];
+      for (var i = 0; i < img.length; i += 4) if (msk[i + 3] > 200 && img[i + 3] > 0) vals.push(img[i] / 255 * (hi - lo) + lo);
+      if (vals.length < 5) { box.textContent = f.name + ': no clear imagery inside this field for this date. Try another week with the arrows.'; return; }
+      vals.sort(function(a, b) { return a - b; });
+      var sum = 0; vals.forEach(function(v) { sum += v; });
+      var mean = sum / vals.length, sd = 0; vals.forEach(function(v) { sd += (v - mean) * (v - mean); }); sd = Math.sqrt(sd / vals.length);
+      var q = function(p) { return vals[Math.min(vals.length - 1, Math.floor(p * vals.length))]; };
+      var ppx = 40075016.686 * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z));
+      res = { mean: mean, sd: sd, p10: q(0.1), p90: q(0.9), min: vals[0], max: vals[vals.length - 1], n: vals.length, acres: vals.length * ppx * ppx / 4046.8564, weak: vals.filter(function(v) { return v < mean - sd; }).length / vals.length };
+      window.bdStatsCache[key] = res;
+    }
+    if (bdActive() !== f || !window.ndviOn) return;
+    var nm = savi ? 'SAVI' : 'NDVI', r2 = function(v) { return v.toFixed(2); };
+    box.style.display = 'block';
+    box.innerHTML = '<span style="color:#fff;font-weight:bold;">' + f.name + '</span>'
+      + (f.areaAcres ? ' &middot; ' + (Math.round(f.areaAcres * 10) / 10) + ' ac' : '') + '<br>'
+      + '<span style="color:#00ffa3;">' + nm + ' avg ' + r2(res.mean) + '</span> &middot; typical range ' + r2(res.p10) + ' to ' + r2(res.p90)
+      + ' &middot; low ' + r2(res.min) + ' / high ' + r2(res.max) + '<br>'
+      + '<span style="color:#7ab8d4;">' + Math.round(res.weak * 100) + '% of the field is weaker than average by more than 1 SD &middot; '
+      + ndviDateLabel() + '</span>';
+  }
 
   // Click to drop pin
   leafletMap.on("click", function(e) {
@@ -3989,7 +4087,7 @@ var forecastMarker = null;
 var pendingPin = null; // {lat, lon} waiting for name
 
 function renderMapPins() {
-  try { if (window.drawFieldBoundaries && leafletMap) { drawFieldBoundaries(); bdUpdateButtons(); } } catch (e) { console.log('boundary draw error:', e); }
+  try { if (window.drawFieldBoundaries && leafletMap) { drawFieldBoundaries(); bdUpdateButtons(); if (window.scheduleFieldNDVI) window.scheduleFieldNDVI(); } } catch (e) { console.log('boundary draw error:', e); }
   // Only works if we have an iframe map - we'll use a separate Leaflet layer
   // Pins are shown as overlaid labels below the map
   var pinList = document.getElementById("pinList");
