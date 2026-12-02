@@ -601,15 +601,15 @@ td:first-child { text-align: left; color: #7ab8d4; }
 
 </div>
 <script>
-window.toggleSeasonPanels = function(force) {
+window.toggleSeasonPanels = function(force, auto) {
   var w = document.getElementById('seasonWrap'), b = document.getElementById('seasonToggleBtn');
   if (!w || !b) return;
   var hide = (typeof force === 'boolean') ? force : (w.style.display !== 'none');
   w.style.display = hide ? 'none' : '';
   b.textContent = hide ? 'SHOW' : 'HIDE';
-  try { localStorage.setItem('agricastSeasonHidden', hide ? '1' : '0'); } catch (e) {}
+  if (!auto) { try { localStorage.setItem('agricastSeasonHidden', hide ? '1' : '0'); } catch (e) {} }
 };
-(function() { try { if (localStorage.getItem('agricastSeasonHidden') === '1') window.toggleSeasonPanels(true); } catch (e) {} })();
+(function() { var s = null; try { s = localStorage.getItem('agricastSeasonHidden'); } catch (e) {} if (s === '1') window.toggleSeasonPanels(true); else if (s === null) { var m = new Date().getMonth(); if (m >= 10 || m <= 2) window.toggleSeasonPanels(true, true); } })();
 </script>
 <!-- Model total cards -->
 <div class="cards" id="cards" style="display:none"></div>
