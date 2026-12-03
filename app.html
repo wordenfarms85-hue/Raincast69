@@ -6628,5 +6628,152 @@ initAuth();
   });
 })();
 </script>
+<style id="zonesCss">.zone-ov{image-rendering:pixelated}#zoneBox{position:fixed;left:8px;bottom:34px;z-index:9998;max-width:340px;background:#0d1520;border:1px solid #b45309;color:#cfe8f5;font:11px/1.45 monospace;padding:8px 10px;border-radius:4px;display:none}#zoneBox button{background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font:10px monospace;padding:3px 7px;margin:5px 5px 0 0;cursor:pointer}</style>
+<script id="zonesScript">
+(function(){
+  var ov = null, mk = null, cur = null, busy = false;
+  var COL = ['#d73027', '#fee08b', '#1a9850'], NAMES = ['Low', 'Mid', 'High'];
+  function act() { return (typeof activeField === 'number' && activeField >= 0 && typeof fields !== 'undefined' && fields[activeField]) ? fields[activeField] : null; }
+  function wx(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
+  function wy(lat, z) { var r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z); }
+  function lonOf(x, z) { return x / Math.pow(2, z) * 360 - 180; }
+  function latOf(y, z) { var n = Math.PI - 2 * Math.PI * y / Math.pow(2, z); return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))); }
+  function box() { var b = document.getElementById('zoneBox'); if (!b) { b = document.createElement('div'); b.id = 'zoneBox'; document.body.appendChild(b); } return b; }
+  function say(html) { var b = box(); b.style.display = 'block'; b.innerHTML = html; }
+  function clearAll() {
+    if (window.leafletMap) { if (ov) window.leafletMap.removeLayer(ov); if (mk) window.leafletMap.removeLayer(mk); }
+    ov = null; mk = null; cur = null; var b = document.getElementById('zoneBox'); if (b) b.style.display = 'none';
+    var t = document.getElementById('zoneBtn'); if (t) { t.style.color = '#7ab8d4'; t.style.borderColor = '#2a5278'; }
+  }
+  async function reg(s, e) {
+    var body = { collections: ['sentinel-2-l2a'], 'filter-lang': 'cql2-json',
+      filter: { op: 'and', args: [{ op: '<', args: [{ property: 'eo:cloud_cover' }, 30] },
+        { op: '>=', args: [{ property: 'datetime' }, new Date(s).toISOString().slice(0, 10) + 'T00:00:00Z'] },
+        { op: '<', args: [{ property: 'datetime' }, new Date(e).toISOString().slice(0, 10) + 'T00:00:00Z'] }] },
+      sortby: [{ field: 'datetime', direction: 'desc' }] };
+    var r = await fetch('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var d = await r.json(); return d.searchid || null;
+  }
+  async function grid(sid, g) {
+    var W = g.nx * 256, H = g.ny * 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    var cx = cv.getContext('2d', { willReadFrequently: true }), jobs = [];
+    for (var ty = 0; ty < g.ny; ty++) for (var tx = 0; tx < g.nx; tx++) (function(tx, ty) {
+      var u = 'https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + sid + '/tiles/WebMercatorQuad/' + g.z + '/' + (g.x0 + tx) + '/' + (g.y0 + ty)
+        + '@1x.png?collection=sentinel-2-l2a&assets=B04&assets=B08&expression=' + encodeURIComponent('(B08-B04)/(B08+B04)') + '&asset_as_band=true&rescale=-0.2,0.8&pixel_selection=first';
+      jobs.push(fetch(u).then(function(r) { return r.ok ? r.blob() : null; }).then(function(b) { return b ? createImageBitmap(b) : null; })
+        .then(function(bm) { if (bm) cx.drawImage(bm, tx * 256, ty * 256); }).catch(function() {}));
+    })(tx, ty);
+    await Promise.all(jobs);
+    var d = cx.getImageData(0, 0, W, H).data, out = new Float32Array(W * H);
+    for (var i = 0, p = 0; i < d.length; i += 4, p++) out[p] = d[i + 3] > 0 ? d[i] / 255 - 0.2 : NaN;
+    return out;
+  }
+  function median(a) { a.sort(function(x, y) { return x - y; }); var n = a.length; return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2; }
+  async function run() {
+    if (busy) return; var f = act();
+    if (!f || !f.boundary) { say('ZONES: select a field with a boundary first.'); return; }
+    busy = true; clearAll();
+    var btn = document.getElementById('zoneBtn'); if (btn) { btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3'; }
+    try {
+      var ring = f.boundary.coordinates[0], minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
+      ring.forEach(function(c) { minLon = Math.min(minLon, c[0]); maxLon = Math.max(maxLon, c[0]); minLat = Math.min(minLat, c[1]); maxLat = Math.max(maxLat, c[1]); });
+      var z = 14, x0, x1, y0, y1;
+      for (; z >= 11; z--) { x0 = Math.floor(wx(minLon, z)); x1 = Math.floor(wx(maxLon, z)); y0 = Math.floor(wy(maxLat, z)); y1 = Math.floor(wy(minLat, z)); if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 16) break; }
+      var g = { z: z, x0: x0, y0: y0, nx: x1 - x0 + 1, ny: y1 - y0 + 1 }, W = g.nx * 256, H = g.ny * 256;
+      var mc = document.createElement('canvas'); mc.width = W; mc.height = H; var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.beginPath();
+      ring.forEach(function(c, i) { var px = (wx(c[0], z) - x0) * 256, py = (wy(c[1], z) - y0) * 256; if (i) mx.lineTo(px, py); else mx.moveTo(px, py); });
+      mx.closePath(); mx.fill();
+      var md = mx.getImageData(0, 0, W, H).data, inM = new Uint8Array(W * H), nM = 0;
+      for (var i = 0, p = 0; i < md.length; i += 4, p++) if (md[i + 3] > 200) { inM[p] = 1; nM++; }
+      var now = new Date(), end0 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) + 86400000, day = 86400000, wins = [];
+      for (var k = 0; k < 12; k++) wins.push({ s: end0 - k * 28 * day - 14 * day, e: end0 - k * 28 * day });
+      var got = [];
+      for (var k2 = 0; k2 < wins.length; k2++) {
+        say('ZONES: reading date ' + (k2 + 1) + ' of ' + wins.length + ' for ' + f.name + '...');
+        try {
+          var sid = await reg(wins[k2].s, wins[k2].e); if (!sid) continue;
+          var gr = await grid(sid, g), s = 0, n = 0;
+          for (var q = 0; q < gr.length; q++) if (inM[q] && !isNaN(gr[q])) { s += gr[q]; n++; }
+          if (n / nM >= 0.6) got.push({ gr: gr, mean: s / n, t: wins[k2].e });
+        } catch (e) {}
+        if (!act() || act() !== f) { busy = false; clearAll(); return; }
+      }
+      var sel = got.filter(function(x) { return x.mean >= 0.25; }), note = '';
+      if (sel.length < 3) { sel = got; note = ' Few green dates found, so bare-soil dates are included.'; }
+      if (sel.length < 3) { say('ZONES: only ' + got.length + ' clear date(s) found for this field in the last year. Need at least 3. Try again later in the season.'); busy = false; return; }
+      var score = new Float32Array(W * H).fill(NaN), need = Math.ceil(sel.length / 2);
+      for (var p2 = 0; p2 < inM.length; p2++) if (inM[p2]) {
+        var arr = []; for (var d = 0; d < sel.length; d++) { var v = sel[d].gr[p2]; if (!isNaN(v)) arr.push(v - sel[d].mean); }
+        if (arr.length >= need) score[p2] = median(arr);
+      }
+      var sm = new Float32Array(W * H).fill(NaN);
+      for (var y = 1; y < H - 1; y++) for (var x = 1; x < W - 1; x++) { var pp = y * W + x; if (isNaN(score[pp])) continue; var a = 0, c = 0;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var v2 = score[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm[pp] = a / c; }
+      var vals = []; for (var p3 = 0; p3 < sm.length; p3++) if (!isNaN(sm[p3])) vals.push(sm[p3]);
+      if (vals.length < 30) { say('ZONES: not enough clear pixels inside this field.'); busy = false; return; }
+      var sv = vals.slice().sort(function(a, b) { return a - b; }), qv = function(p) { return sv[Math.min(sv.length - 1, Math.floor(p * sv.length))]; };
+      var spread = qv(0.9) - qv(0.1);
+      var cen = [qv(0.17), qv(0.5), qv(0.83)];
+      for (var it = 0; it < 25; it++) { var su = [0, 0, 0], cn = [0, 0, 0];
+        for (var m = 0; m < vals.length; m++) { var bi = 0, bd = 1e9; for (var cI = 0; cI < 3; cI++) { var dd = Math.abs(vals[m] - cen[cI]); if (dd < bd) { bd = dd; bi = cI; } } su[bi] += vals[m]; cn[bi]++; }
+        for (var c2 = 0; c2 < 3; c2++) if (cn[c2]) cen[c2] = su[c2] / cn[c2]; cen.sort(function(a, b) { return a - b; }); }
+      var zone = new Int8Array(W * H).fill(-1), zc = [0, 0, 0], zs = [0, 0, 0];
+      for (var p4 = 0; p4 < sm.length; p4++) if (!isNaN(sm[p4])) { var b2 = 0, bd2 = 1e9; for (var c3 = 0; c3 < 3; c3++) { var d3 = Math.abs(sm[p4] - cen[c3]); if (d3 < bd2) { bd2 = d3; b2 = c3; } } zone[p4] = b2; zc[b2]++; zs[b2] += sm[p4]; }
+      var ppx = 40075016.686 * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), acPx = ppx * ppx / 4046.8564, tot = zc[0] + zc[1] + zc[2];
+      var oc = document.createElement('canvas'); oc.width = W; oc.height = H; var ox = oc.getContext('2d'), im = ox.createImageData(W, H), rgb = [[215, 48, 39], [254, 224, 139], [26, 152, 80]];
+      for (var p5 = 0; p5 < zone.length; p5++) if (zone[p5] >= 0) { var cc = rgb[zone[p5]]; im.data[p5 * 4] = cc[0]; im.data[p5 * 4 + 1] = cc[1]; im.data[p5 * 4 + 2] = cc[2]; im.data[p5 * 4 + 3] = 165; }
+      ox.putImageData(im, 0, 0);
+      var bounds = [[latOf(g.y0 + g.ny, z), lonOf(g.x0, z)], [latOf(g.y0, z), lonOf(g.x0 + g.nx, z)]];
+      ov = L.imageOverlay(oc.toDataURL('image/png'), bounds, { opacity: 0.8, interactive: false, className: 'zone-ov' }).addTo(window.leafletMap);
+      // sample points: farthest-point picks inside each zone, away from the edge
+      var N = Math.max(6, Math.min(18, Math.round(tot * acPx / 8))), pts = [];
+      for (var zi = 0; zi < 3; zi++) {
+        if (!zc[zi]) continue; var cand = [];
+        for (var yy = 3; yy < H - 3; yy += 1) for (var xx = 3; xx < W - 3; xx += 1) { var pq = yy * W + xx; if (zone[pq] !== zi) continue;
+          if (zone[pq - 3] < 0 || zone[pq + 3] < 0 || zone[pq - 3 * W] < 0 || zone[pq + 3 * W] < 0) continue; if ((xx + yy) % 2) continue; cand.push([xx, yy, sm[pq]]); }
+        if (!cand.length) continue; var cntZ = Math.max(2, Math.round(N * zc[zi] / tot)), pick = [];
+        cand.sort(function(a, b) { return Math.abs(a[2] - cen[zi]) - Math.abs(b[2] - cen[zi]); }); pick.push(cand[0]);
+        var step = Math.max(1, Math.floor(cand.length / 500)), pool = cand.filter(function(_, i2) { return i2 % step === 0; });
+        while (pick.length < cntZ && pick.length < pool.length) { var best = null, bdist = -1;
+          pool.forEach(function(cd) { var mn = 1e12; pick.forEach(function(pk) { var ddx = cd[0] - pk[0], ddy = cd[1] - pk[1]; mn = Math.min(mn, ddx * ddx + ddy * ddy); }); if (mn > bdist) { bdist = mn; best = cd; } });
+          if (!best) break; pick.push(best); }
+        pick.forEach(function(pk, i3) { pts.push({ z: zi, n: i3 + 1, lat: latOf(g.y0 + (pk[1] + 0.5) / 256, z), lon: lonOf(g.x0 + (pk[0] + 0.5) / 256, z) }); });
+      }
+      mk = L.layerGroup();
+      pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: COL[pt.z], fillOpacity: 1 }).bindTooltip(NAMES[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
+      mk.addTo(window.leafletMap);
+      cur = { f: f, pts: pts };
+      var rows = ''; for (var r = 2; r >= 0; r--) if (zc[r]) rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + COL[r] + ';margin-right:5px;"></span>' + NAMES[r] + ': ' + (zc[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (zs[r] / zc[r] >= 0 ? '+' : '') + (zs[r] / zc[r]).toFixed(2) + ' NDVI vs field avg</div>';
+      var weak = spread < 0.04 ? '<div style="color:#fbbf24;margin-top:4px;">This field varies very little (typical spread ' + spread.toFixed(2) + ' NDVI). Zones may not mean much here.</div>' : '';
+      say('<b style="color:#fff;">' + f.name + ' ZONES (admin test)</b><br>Built from ' + sel.length + ' dates over the last year, ' + ppx.toFixed(0) + ' m pixels.' + note + rows + weak
+        + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently stronger or weaker, not why. Check them against what you know.</div>'
+        + '<button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
+      document.getElementById('zoneClose').onclick = clearAll;
+      document.getElementById('zoneCsv').onclick = function() {
+        var hdr = 'Field,Lat,Lon,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC', lines = [hdr];
+        pts.slice().sort(function(a, b) { return a.z - b.z || a.n - b.n; }).forEach(function(pt) { lines.push('"' + String(f.name).replace(/"/g, '""') + '",' + pt.lat.toFixed(6) + ',' + pt.lon.toFixed(6) + ',,,,,,,,,,,'); });
+        var bl = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), a = document.createElement('a');
+        a.href = URL.createObjectURL(bl); a.download = String(f.name).replace(/[^\w\- ]+/g, '') + ' sample points.csv'; document.body.appendChild(a); a.click(); a.remove();
+      };
+    } catch (e) { say('ZONES: something went wrong (' + (e && e.message ? e.message : e) + ').'); }
+    busy = false;
+  }
+  window.runZones = run;
+  function add() {
+    var t = document.getElementById('bdTrendBtn'); if (!t) return false;
+    if (document.getElementById('zoneBtn')) return true;
+    var b = document.createElement('button'); b.id = 'zoneBtn'; b.innerHTML = '&#9638; ZONES'; b.title = 'Admin test: split this field into low, mid and high zones from a year of imagery, with suggested sample points';
+    b.style.cssText = 'display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;';
+    b.onclick = run; t.parentNode.insertBefore(b, t.nextSibling); return true;
+  }
+  var tries = 0, ti = setInterval(function() { if (add() || ++tries > 40) clearInterval(ti); }, 500);
+  setInterval(function() {
+    var b = document.getElementById('zoneBtn'); if (!b) return; var f = act();
+    b.style.display = (window.isAdmin && f && f.boundary) ? 'inline-block' : 'none';
+    if (cur && cur.f !== f) clearAll();
+    if (!window.isAdmin && (ov || mk)) clearAll();
+  }, 1000);
+})();
+</script>
 </body>
 </html>
