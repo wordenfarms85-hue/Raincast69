@@ -3916,13 +3916,27 @@ function ensureMap() {
   };
 
   // ─── BULK IMPORT: many fields (names + boundaries) from one shapefile .zip / KML / GeoJSON ───
+  function bulkSay(msg, kind, hold) {
+    try { setStatus(msg, kind); } catch (e) {}
+    var el = document.getElementById('bulkToast');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'bulkToast';
+      el.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:3000;max-width:92vw;background:#0d1520;border:1px solid #00c8ff;color:#e8f4ff;font:12px/1.5 monospace;padding:10px 14px;box-shadow:0 4px 20px rgba(0,0,0,.6);';
+      document.body.appendChild(el);
+    }
+    el.style.borderColor = kind === 'err' ? '#f87171' : (kind === 'ok' && !hold ? '#00ffa3' : '#00c8ff');
+    el.textContent = msg; el.style.display = 'block';
+    clearTimeout(window.bulkToastT);
+    if (!hold) window.bulkToastT = setTimeout(function() { el.style.display = 'none'; }, 12000);
+  }
   window.bulkImportFields = async function(inp) {
     var file = inp.files && inp.files[0];
     inp.value = '';
     if (!file) return;
-    if (guestMode || !currentUser) { setStatus('Sign in first so the imported fields can be saved to your account.', 'err'); return; }
-    if (!isPro) { setStatus('Bulk import is part of Agricast Pro (free plan includes 1 field).', ''); try { document.getElementById('upgradeBar').scrollIntoView({behavior:'smooth'}); } catch (e) {} return; }
-    setStatus('Reading ' + file.name + '...', 'ok');
+    if (guestMode || !currentUser) { bulkSay('Sign in first so the imported fields can be saved to your account.', 'err'); return; }
+    if (!isPro) { try { bulkSay('Checking your Pro status...', 'ok', true); await checkSubscription(0); } catch (e) {} }
+    if (!isPro) { bulkSay('Bulk import is part of Agricast Pro (free plan includes 1 field).', ''); try { document.getElementById('upgradeBar').scrollIntoView({behavior:'smooth'}); } catch (e) {} return; }
+    bulkSay('Reading ' + file.name + '... big shapefiles can take 10 to 30 seconds. Please wait.', 'ok', true);
     try {
       var nm = file.name.toLowerCase(), gj;
       if (nm.endsWith('.geojson') || nm.endsWith('.json')) gj = JSON.parse(await file.text());
@@ -3932,7 +3946,7 @@ function ensureMap() {
       } else if (nm.endsWith('.zip')) {
         await bdLoadScript('https://cdn.jsdelivr.net/npm/shpjs@4.0.4/dist/shp.min.js', function() { return window.shp; });
         gj = await window.shp(await file.arrayBuffer());
-      } else { setStatus('Use a zipped shapefile (.zip), .kml or .geojson.', ''); return; }
+      } else { bulkSay('Use a zipped shapefile (.zip), .kml or .geojson.', ''); return; }
       var items = [];
       (function walk(o, props) {
         if (!o) return;
@@ -3944,8 +3958,8 @@ function ensureMap() {
         else if (o.type === 'MultiPolygon') o.coordinates.forEach(function(pg) { items.push({ ring: pg[0], props: props || {} }); });
       })(gj, {});
       items = items.filter(function(it) { return it.ring && it.ring.length >= 4; });
-      if (!items.length) { setStatus('No field polygons found in that file.', ''); return; }
-      if (items.length > 300) { setStatus('That file has ' + items.length + ' polygons. Split it into files of 300 or fewer.', ''); return; }
+      if (!items.length) { bulkSay('No field polygons found in that file.', ''); return; }
+      if (items.length > 300) { bulkSay('That file has ' + items.length + ' polygons. Split it into files of 300 or fewer.', ''); return; }
       var keys = ['field_name', 'fieldname', 'fld_name', 'name', 'field', 'label', 'title', 'boundary_name', 'description', 'id'];
       function pickName(p, i) {
         var low = {}; Object.keys(p).forEach(function(k) { low[k.toLowerCase()] = p[k]; });
@@ -3968,24 +3982,35 @@ function ensureMap() {
       var existing = {}; fields.forEach(function(f, i) { existing[String(f.name).toLowerCase()] = i; });
       var nNew = 0, nUpd = 0; items.forEach(function(it) { if (existing[it.name.toLowerCase()] !== undefined) nUpd++; else nNew++; });
       var sample = items.slice(0, 6).map(function(it) { return it.name; }).join(', ') + (items.length > 6 ? ', ...' : '');
-      if (!window.confirm('Import ' + items.length + ' fields from ' + file.name + '?\n\n' + nNew + ' new, ' + nUpd + ' existing fields (same name) get this boundary.\n\nNames: ' + sample)) { setStatus('Bulk import cancelled.', ''); return; }
-      var done = 0, bounds = [];
-      for (var i = 0; i < items.length; i++) {
-        var it = items[i], idx = existing[it.name.toLowerCase()], f;
+      if (!window.confirm('Import ' + items.length + ' fields from ' + file.name + '?\n\n' + nNew + ' new, ' + nUpd + ' existing fields (same name) get this boundary.\n\nNames: ' + sample)) { bulkSay('Bulk import cancelled.', ''); return; }
+      var done = 0, bounds = [], failed = 0, lastErr = '', toInsert = [], toUpdate = [];
+      items.forEach(function(it) {
+        var idx = existing[it.name.toLowerCase()], f;
         var acres = Math.round(bdAreaAcres(it.ring.slice(0, -1)) * 100) / 100;
-        if (idx !== undefined) { f = fields[idx]; }
-        else { f = { name: it.name, color: TAG_COLORS[fields.length % TAG_COLORS.length], lat: it.lat, lon: it.lon, crop: null, plantingDate: null, maturitySelect: null, farm: newFieldFarm() }; }
+        if (idx !== undefined) { f = fields[idx]; toUpdate.push(f); }
+        else { f = { name: it.name, color: TAG_COLORS[(fields.length + toInsert.length) % TAG_COLORS.length], lat: it.lat, lon: it.lon, crop: null, plantingDate: null, maturitySelect: null, farm: newFieldFarm() }; toInsert.push(f); }
         f.boundary = { type: 'Polygon', coordinates: [it.ring] }; f.areaAcres = acres;
-        try { var id = await saveFieldToDB(f); if (idx === undefined) { f.id = id; fields.push(f); existing[it.name.toLowerCase()] = fields.length - 1; } } catch (e) { console.log('bulk save error:', e); }
         bounds.push(it.ring.map(function(c) { return [c[1], c[0]]; }));
-        done++; setStatus('Importing fields... ' + done + ' of ' + items.length, 'ok');
+      });
+      function rowOf(f) { return { user_id: currentUser.id, name: f.name, lat: f.lat, lon: f.lon, crop: null, planting_date: null, maturity_select: null, color: f.color, hybrid_json: null, boundary: f.boundary, area_acres: f.areaAcres, farm: f.farm || null }; }
+      for (var s0 = 0; s0 < toInsert.length; s0 += 15) {
+        var chunk = toInsert.slice(s0, s0 + 15);
+        bulkSay('Saving new fields... ' + Math.min(s0 + 15, toInsert.length) + ' of ' + toInsert.length, 'ok', true);
+        var res = await supa.from('fields').insert(chunk.map(rowOf)).select('id');
+        if (res.error || !res.data || res.data.length !== chunk.length) { failed += chunk.length; lastErr = res.error ? res.error.message : 'unexpected reply from the server'; console.log('bulk insert error:', res.error); continue; }
+        chunk.forEach(function(f, k) { f.id = res.data[k].id; fields.push(f); done++; });
+      }
+      for (var u0 = 0; u0 < toUpdate.length; u0 += 5) {
+        bulkSay('Updating existing fields... ' + Math.min(u0 + 5, toUpdate.length) + ' of ' + toUpdate.length, 'ok', true);
+        await Promise.all(toUpdate.slice(u0, u0 + 5).map(function(f) { return saveFieldToDB(f).then(function() { done++; }).catch(function(e) { failed++; lastErr = (e && e.message) || 'save failed'; }); }));
       }
       renderTags(); drawFieldBoundaries(); bdUpdateButtons();
       try { leafletMap.fitBounds(L.latLngBounds([].concat.apply([], bounds)), { maxZoom: 15, padding: [20, 20] }); } catch (e) {}
-      setStatus('Imported ' + done + ' fields (' + nNew + ' new, ' + nUpd + ' updated) with boundaries.', 'ok');
+      if (failed) bulkSay('Saved ' + done + ' of ' + items.length + ' fields. ' + failed + ' could not be saved (' + lastErr + '). Try the import again; fields already saved will just get updated.', 'err', true);
+      else bulkSay('Done. Imported ' + done + ' fields (' + nNew + ' new, ' + nUpd + ' updated) with boundaries.', 'ok');
     } catch (e) {
       console.log('bulk import error:', e);
-      setStatus('Could not read that file. Try a zipped shapefile in lat/lon (WGS84), KML or GeoJSON.', '');
+      bulkSay('Could not read that file (' + ((e && e.message) || 'unknown error') + '). Try a zipped shapefile in lat/lon (WGS84), KML or GeoJSON.', 'err', true);
     }
   };
 
