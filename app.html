@@ -430,14 +430,14 @@ window.addEventListener('load',function(){setTimeout(go,3500);});
       </select>
       <button id="mapFullBtn" onclick="toggleMapFull()" title="Full screen map" style="background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9974; FULL SCREEN</button>
       <button id="alertBtn" onclick="toggleAlerts()" title="NWS watches and warnings" style="background:#0d1520;border:1px solid #2a5278;color:#ffb84d;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9888;&#65039; ALERTS ON</button>
-      <span id="mapModeLabel" style="color:#00c8ff;font-size:9px;">CLICK MAP TO DROP PIN</span>
+      <span id="mapModeLabel" style="color:#00c8ff;font-size:9px;"></span>
     </div>
   </div>
   <div id="alertStrip" style="display:none;font-family:monospace;font-size:11px;color:#a9cde6;background:#0d1520;border:1px solid #1e3a5f;padding:7px 10px;margin-bottom:6px;line-height:1.6;"></div>
   <div id="bdStats" style="display:none;font-family:monospace;font-size:11px;color:#a9cde6;background:#0d1520;border:1px solid #1e3a5f;padding:7px 10px;margin-bottom:6px;line-height:1.6;"></div>
   <div id="bdTrend" style="display:none;background:#0d1520;border:1px solid #1e3a5f;padding:8px 10px;margin-bottom:6px;"></div>
   <div id="map"></div>
-  <div class="map-hint">&#x1F4CD; Tap anywhere on map to place a field pin &bull; Tap existing pin to load that field</div>
+  <div class="map-hint">&#x1F4CD; Use + ADD FIELD in the sidebar to add a field &bull; Tap a pin or boundary to load that field</div>
 </div>
 
 <!-- 7-day text forecast -->
@@ -4192,7 +4192,7 @@ function ensureMap() {
   // Click to drop pin
   leafletMap.on("click", function(e) {
     if (window.bdDrawing) { addBoundaryPoint(e.latlng); return; }
-    openPinModal(e.latlng.lat, e.latlng.lng);
+    // map taps no longer drop pins: use + ADD FIELD in the sidebar
   });
 }
 
@@ -5650,7 +5650,11 @@ initAuth();
   var tab = document.createElement('button'); tab.id = 'fieldDrawerTab'; tab.innerHTML = '&#9776; FIELDS'; document.body.appendChild(tab);
   var wrap = document.getElementById('fdListWrap');
   wrap.appendChild(list);
-  var addRow = panel.querySelector('.tag-add-row'); if (addRow) wrap.appendChild(addRow);
+  var addRow = panel.querySelector('.tag-add-row'); if (addRow) addRow.style.display = 'none';
+  var addBtn = document.createElement('button'); addBtn.id = 'fdAddBtn'; addBtn.className = 'primary'; addBtn.innerHTML = '+ ADD FIELD'; addBtn.title = 'Adds a field at the center of the map';
+  addBtn.style.cssText = 'width:100%;padding:11px;margin-bottom:8px;font-weight:900;letter-spacing:1px;';
+  addBtn.onclick = function() { try { ensureMap(); var c = leafletMap.getCenter(); openPinModal(c.lat, c.lng); document.getElementById('pinModalCoords').textContent = 'At the center of your map (' + c.lat.toFixed(5) + ', ' + c.lng.toFixed(5) + ')'; } catch (e) { console.log('add field error:', e); } };
+  d.insertBefore(addBtn, document.getElementById('fdPull'));
   panel.style.display = 'none';
   var tools = document.getElementById('fdTools');
   ['bdDrawBtn','bdCircleBtn','bdCircleCtl','bdImportBtn','bdUndoBtn','bdDoneBtn','bdCancelBtn','bdRemoveBtn','bdCmpBtn','bdOnlyBtn','bdTrendBtn'].forEach(function(id) { var e = document.getElementById(id); if (e) tools.appendChild(e); });
