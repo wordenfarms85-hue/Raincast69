@@ -5653,6 +5653,7 @@ initAuth();
   var d = document.createElement('div'); d.id = 'fieldDrawer';
   d.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><span style="color:#00c8ff;font-weight:900;letter-spacing:2px;font-size:12px;">MY FIELDS</span><button id="fdClose" style="background:none;border:none;color:#7ab8d4;font-size:18px;cursor:pointer;">&#10005;</button></div>'
     + '<button id="fdPull"><span id="fdPullLbl">FIELDS</span><span id="fdArrow">&#9662;</span></button><div id="fdListWrap"></div>'
+    + '<div id="fdAcres" style="margin-top:10px;border:1px solid #1e3a5f;background:#0d1520;padding:8px 10px;font-size:11px;line-height:1.6;color:#a9cde6;"></div>'
     + '<div class="fdH">FIELD TOOLS</div><div id="fdTools"></div>';
   document.body.appendChild(d);
   var tab = document.createElement('button'); tab.id = 'fieldDrawerTab'; tab.innerHTML = '&#9776; FIELDS'; document.body.appendChild(tab);
@@ -5691,6 +5692,24 @@ initAuth();
     if (!wide() && !(window.bdCmpOn) && !e.target.closest('.tag-del')) setTimeout(function() { setOpen(false); }, 250);
   });
   window.addEventListener('resize', function() { document.body.style.paddingLeft = (d.classList.contains('open') && wide()) ? '290px' : ''; });
+  function acresOf(f) { var a = parseFloat(f.areaAcres); if (!(a > 0) && f.boundary && f.boundary.coordinates && window.bdAreaAcres) a = window.bdAreaAcres(f.boundary.coordinates[0]); return a > 0 ? a : 0; }
+  function fmtAc(a) { return (Math.round(a * 10) / 10).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+  function updAcres() {
+    var box = document.getElementById('fdAcres'); if (!box) return;
+    var fl = (typeof fields !== 'undefined' && fields) ? fields : [], b = fl.filter(function(f) { return f.boundary && f.boundary.coordinates; });
+    var tot = 0; b.forEach(function(f) { tot += acresOf(f); });
+    var h = '<span style="color:#7ab8d4;letter-spacing:1px;font-size:10px;">TOTAL ACRES IN BOUNDARIES</span><br><span style="color:#00ffa3;font-size:16px;font-weight:bold;">' + fmtAc(tot) + ' ac</span> <span style="color:#7ab8d4;">&middot; ' + b.length + ' of ' + fl.length + ' fields drawn</span>';
+    var act = (typeof activeField === 'number') ? fl[activeField] : null;
+    if (act && act.boundary) h += '<br><span style="color:#fff;">' + act.name + '</span>: ' + fmtAc(acresOf(act)) + ' ac';
+    var sel = window.bdCmpOn && window.bdCmpList ? window.bdCmpList() : [];
+    if (sel.length > 1) { var s = 0; sel.forEach(function(f) { s += acresOf(f); }); h += '<br><span style="color:#ffb84d;">Compared (' + sel.length + '): ' + fmtAc(s) + ' ac</span>'; }
+    box.innerHTML = h;
+  }
+  new MutationObserver(updAcres).observe(list, { childList: true, subtree: true, attributes: true });
+  var dfb = window.drawFieldBoundaries;
+  if (typeof dfb === 'function') window.drawFieldBoundaries = function() { var r = dfb.apply(this, arguments); updAcres(); return r; };
+  setInterval(updAcres, 3000);
+  updAcres();
   setList(lsGet('fdList') === '1');
   setOpen(lsGet('fdOpen') === null ? wide() : lsGet('fdOpen') === '1');
 })();
