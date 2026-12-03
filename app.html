@@ -6632,7 +6632,7 @@ initAuth();
 <script id="zonesScript">
 (function(){
   var ov = null, mk = null, cur = null, busy = false;
-  var COL = ['#d73027', '#fee08b', '#1a9850'], NAMES = ['Low', 'Mid', 'High'];
+  var COL = ['#d73027', '#fc8d59', '#fee08b', '#91cf60', '#1a9850'], NAMES = ['Lowest', 'Low', 'Mid', 'High', 'Highest'];
   function act() { return (typeof activeField === 'number' && activeField >= 0 && typeof fields !== 'undefined' && fields[activeField]) ? fields[activeField] : null; }
   function wx(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
   function wy(lat, z) { var r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z); }
@@ -6713,21 +6713,21 @@ initAuth();
       if (vals.length < 30) { say('ZONES: not enough clear pixels inside this field.'); busy = false; return; }
       var sv = vals.slice().sort(function(a, b) { return a - b; }), qv = function(p) { return sv[Math.min(sv.length - 1, Math.floor(p * sv.length))]; };
       var spread = qv(0.9) - qv(0.1);
-      var cen = [qv(0.17), qv(0.5), qv(0.83)];
-      for (var it = 0; it < 25; it++) { var su = [0, 0, 0], cn = [0, 0, 0];
-        for (var m = 0; m < vals.length; m++) { var bi = 0, bd = 1e9; for (var cI = 0; cI < 3; cI++) { var dd = Math.abs(vals[m] - cen[cI]); if (dd < bd) { bd = dd; bi = cI; } } su[bi] += vals[m]; cn[bi]++; }
-        for (var c2 = 0; c2 < 3; c2++) if (cn[c2]) cen[c2] = su[c2] / cn[c2]; cen.sort(function(a, b) { return a - b; }); }
-      var zone = new Int8Array(W * H).fill(-1), zc = [0, 0, 0], zs = [0, 0, 0];
-      for (var p4 = 0; p4 < sm.length; p4++) if (!isNaN(sm[p4])) { var b2 = 0, bd2 = 1e9; for (var c3 = 0; c3 < 3; c3++) { var d3 = Math.abs(sm[p4] - cen[c3]); if (d3 < bd2) { bd2 = d3; b2 = c3; } } zone[p4] = b2; zc[b2]++; zs[b2] += sm[p4]; }
-      var ppx = 40075016.686 * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), acPx = ppx * ppx / 4046.8564, tot = zc[0] + zc[1] + zc[2];
-      var oc = document.createElement('canvas'); oc.width = W; oc.height = H; var ox = oc.getContext('2d'), im = ox.createImageData(W, H), rgb = [[215, 48, 39], [254, 224, 139], [26, 152, 80]];
+      var cen = [qv(0.1), qv(0.3), qv(0.5), qv(0.7), qv(0.9)];
+      for (var it = 0; it < 25; it++) { var su = [0, 0, 0, 0, 0], cn = [0, 0, 0, 0, 0];
+        for (var m = 0; m < vals.length; m++) { var bi = 0, bd = 1e9; for (var cI = 0; cI < 5; cI++) { var dd = Math.abs(vals[m] - cen[cI]); if (dd < bd) { bd = dd; bi = cI; } } su[bi] += vals[m]; cn[bi]++; }
+        for (var c2 = 0; c2 < 5; c2++) if (cn[c2]) cen[c2] = su[c2] / cn[c2]; cen.sort(function(a, b) { return a - b; }); }
+      var zone = new Int8Array(W * H).fill(-1), zc = [0, 0, 0, 0, 0], zs = [0, 0, 0, 0, 0];
+      for (var p4 = 0; p4 < sm.length; p4++) if (!isNaN(sm[p4])) { var b2 = 0, bd2 = 1e9; for (var c3 = 0; c3 < 5; c3++) { var d3 = Math.abs(sm[p4] - cen[c3]); if (d3 < bd2) { bd2 = d3; b2 = c3; } } zone[p4] = b2; zc[b2]++; zs[b2] += sm[p4]; }
+      var ppx = 40075016.686 * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), acPx = ppx * ppx / 4046.8564, tot = zc.reduce(function(a, b) { return a + b; }, 0);
+      var oc = document.createElement('canvas'); oc.width = W; oc.height = H; var ox = oc.getContext('2d'), im = ox.createImageData(W, H), rgb = [[215, 48, 39], [252, 141, 89], [254, 224, 139], [145, 207, 96], [26, 152, 80]];
       for (var p5 = 0; p5 < zone.length; p5++) if (zone[p5] >= 0) { var cc = rgb[zone[p5]]; im.data[p5 * 4] = cc[0]; im.data[p5 * 4 + 1] = cc[1]; im.data[p5 * 4 + 2] = cc[2]; im.data[p5 * 4 + 3] = 165; }
       ox.putImageData(im, 0, 0);
       var bounds = [[latOf(g.y0 + g.ny, z), lonOf(g.x0, z)], [latOf(g.y0, z), lonOf(g.x0 + g.nx, z)]];
       ov = L.imageOverlay(oc.toDataURL('image/png'), bounds, { opacity: 0.8, interactive: false, className: 'zone-ov' }).addTo(window.leafletMap);
       // sample points: farthest-point picks inside each zone, away from the edge
-      var N = Math.max(6, Math.min(18, Math.round(tot * acPx / 8))), pts = [];
-      for (var zi = 0; zi < 3; zi++) {
+      var N = Math.max(10, Math.min(25, Math.round(tot * acPx / 6))), pts = [];
+      for (var zi = 0; zi < 5; zi++) {
         if (!zc[zi]) continue; var cand = [];
         for (var yy = 3; yy < H - 3; yy += 1) for (var xx = 3; xx < W - 3; xx += 1) { var pq = yy * W + xx; if (zone[pq] !== zi) continue;
           if (zone[pq - 3] < 0 || zone[pq + 3] < 0 || zone[pq - 3 * W] < 0 || zone[pq + 3 * W] < 0) continue; if ((xx + yy) % 2) continue; cand.push([xx, yy, sm[pq]]); }
@@ -6743,7 +6743,7 @@ initAuth();
       pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: COL[pt.z], fillOpacity: 1 }).bindTooltip(NAMES[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
       mk.addTo(window.leafletMap);
       cur = { f: f, pts: pts };
-      var rows = ''; for (var r = 2; r >= 0; r--) if (zc[r]) rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + COL[r] + ';margin-right:5px;"></span>' + NAMES[r] + ': ' + (zc[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (zs[r] / zc[r] >= 0 ? '+' : '') + (zs[r] / zc[r]).toFixed(2) + ' NDVI vs field avg</div>';
+      var rows = ''; for (var r = 4; r >= 0; r--) if (zc[r]) rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + COL[r] + ';margin-right:5px;"></span>' + NAMES[r] + ': ' + (zc[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (zs[r] / zc[r] >= 0 ? '+' : '') + (zs[r] / zc[r]).toFixed(2) + ' NDVI vs field avg</div>';
       var weak = spread < 0.04 ? '<div style="color:#fbbf24;margin-top:4px;">This field varies very little (typical spread ' + spread.toFixed(2) + ' NDVI). Zones may not mean much here.</div>' : '';
       say('<b style="color:#fff;">' + f.name + ' ZONES (admin test)</b><br>Built from ' + sel.length + ' dates over the last year, 10 m imagery.' + note + rows + weak
         + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently stronger or weaker, not why. Check them against what you know.</div>'
