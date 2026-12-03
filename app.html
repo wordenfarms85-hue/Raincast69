@@ -5655,6 +5655,26 @@ initAuth();
     + '<button id="fdPull"><span id="fdPullLbl">FIELDS</span><span id="fdArrow">&#9662;</span></button><div id="fdListWrap"></div>'
     + '<div id="fdAcres" style="margin-top:10px;border:1px solid #1e3a5f;background:#0d1520;padding:8px 10px;font-size:11px;line-height:1.6;color:#a9cde6;"></div>'
     + '<div class="fdH">FIELD TOOLS</div><div id="fdTools"></div>';
+  var how = document.createElement('details'); how.id = 'fdHowTo';
+  how.style.cssText = 'margin-top:14px;border:1px solid #1e3a5f;background:#0d1520;padding:8px 10px;font-size:11px;line-height:1.6;color:#a9cde6;';
+  how.innerHTML = '<summary style="cursor:pointer;color:#ffb84d;font-weight:bold;letter-spacing:1px;font-size:11px;">? HOW TO PULL BOUNDARIES FROM JOHN DEERE</summary>'
+    + '<div style="margin-top:8px;color:#fff;font-weight:bold;">1. Export from Operations Center</div>'
+    + '<ol style="margin:4px 0 8px 18px;padding:0;">'
+    + '<li>Sign in to <b>operationscenter.deere.com</b> on a computer.</li>'
+    + '<li>Open <b>Setup &gt; Land</b> (older layout: the <b>Maps</b> page and its Boundaries icon).</li>'
+    + '<li>Check the clients, farms or fields you want (or select all).</li>'
+    + '<li>Click <b>Export</b> in the upper right, then <b>Export Boundaries</b>.</li>'
+    + '<li>If it asks for a format, pick <b>Shapefile</b> and <b>one file for all selected fields</b>, then continue.</li>'
+    + '<li>Click <b>Go to Files</b>. The export can take a few minutes to show up.</li>'
+    + '<li>Tick the export and click <b>Download</b>, then choose <b>Desktop or device</b>. You get a <b>.zip</b>. Leave it zipped.</li></ol>'
+    + '<div style="color:#fff;font-weight:bold;">2. Bring it into Agricast</div>'
+    + '<ol style="margin:4px 0 8px 18px;padding:0;">'
+    + '<li>Make sure the field exists in your list. Use <b>+ ADD FIELD</b> with the map centered on it.</li>'
+    + '<li>Tap that field to select it.</li>'
+    + '<li>Under FIELD TOOLS tap <b>IMPORT</b> and choose the .zip (a .kml or .geojson works too).</li>'
+    + '<li>If the file holds many fields, Agricast picks the one under your field pin, or the closest. Repeat for each field.</li></ol>'
+    + '<div style="color:#7ab8d4;">Tips: on a phone, email the file to yourself or save it to Files first. If it says it could not read the file, re-export as a shapefile in lat/lon (WGS84). Draw Boundary and Circle are always there if you have no Deere file.</div>';
+  d.appendChild(how);
   document.body.appendChild(d);
   var tab = document.createElement('button'); tab.id = 'fieldDrawerTab'; tab.innerHTML = '&#9776; FIELDS'; document.body.appendChild(tab);
   var wrap = document.getElementById('fdListWrap');
