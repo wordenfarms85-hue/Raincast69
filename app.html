@@ -3872,6 +3872,80 @@ function ensureMap() {
     }
   };
 
+  // ─── BULK IMPORT: many fields (names + boundaries) from one shapefile .zip / KML / GeoJSON ───
+  window.bulkImportFields = async function(inp) {
+    var file = inp.files && inp.files[0];
+    inp.value = '';
+    if (!file) return;
+    if (guestMode || !currentUser) { setStatus('Sign in first so the imported fields can be saved to your account.', 'err'); return; }
+    if (!isPro) { setStatus('Bulk import is part of Agricast Pro (free plan includes 1 field).', ''); try { document.getElementById('upgradeBar').scrollIntoView({behavior:'smooth'}); } catch (e) {} return; }
+    setStatus('Reading ' + file.name + '...', 'ok');
+    try {
+      var nm = file.name.toLowerCase(), gj;
+      if (nm.endsWith('.geojson') || nm.endsWith('.json')) gj = JSON.parse(await file.text());
+      else if (nm.endsWith('.kml')) {
+        await bdLoadScript('https://cdnjs.cloudflare.com/ajax/libs/togeojson/0.16.0/togeojson.min.js', function() { return window.toGeoJSON; });
+        gj = window.toGeoJSON.kml(new DOMParser().parseFromString(await file.text(), 'text/xml'));
+      } else if (nm.endsWith('.zip')) {
+        await bdLoadScript('https://cdn.jsdelivr.net/npm/shpjs@4.0.4/dist/shp.min.js', function() { return window.shp; });
+        gj = await window.shp(await file.arrayBuffer());
+      } else { setStatus('Use a zipped shapefile (.zip), .kml or .geojson.', ''); return; }
+      var items = [];
+      (function walk(o, props) {
+        if (!o) return;
+        if (Array.isArray(o)) { o.forEach(function(x) { walk(x, props); }); return; }
+        if (o.type === 'FeatureCollection') walk(o.features, props);
+        else if (o.type === 'Feature') walk(o.geometry, o.properties || {});
+        else if (o.type === 'GeometryCollection') walk(o.geometries, props);
+        else if (o.type === 'Polygon') items.push({ ring: o.coordinates[0], props: props || {} });
+        else if (o.type === 'MultiPolygon') o.coordinates.forEach(function(pg) { items.push({ ring: pg[0], props: props || {} }); });
+      })(gj, {});
+      items = items.filter(function(it) { return it.ring && it.ring.length >= 4; });
+      if (!items.length) { setStatus('No field polygons found in that file.', ''); return; }
+      if (items.length > 300) { setStatus('That file has ' + items.length + ' polygons. Split it into files of 300 or fewer.', ''); return; }
+      var keys = ['field_name', 'fieldname', 'fld_name', 'name', 'field', 'label', 'title', 'boundary_name', 'description', 'id'];
+      function pickName(p, i) {
+        var low = {}; Object.keys(p).forEach(function(k) { low[k.toLowerCase()] = p[k]; });
+        for (var k = 0; k < keys.length; k++) { var v = low[keys[k]]; if (v !== undefined && v !== null && String(v).trim()) return String(v).trim().slice(0, 30); }
+        return 'Field ' + (i + 1);
+      }
+      var seen = {};
+      items.forEach(function(it, i) {
+        var n = pickName(it.props, i), key = n.toLowerCase();
+        if (seen[key]) { seen[key]++; n = (n.slice(0, 26) + ' ' + seen[key]); } else seen[key] = 1;
+        it.name = n;
+        var r = it.ring.map(function(c) { return [c[0], c[1]]; });
+        if (r.length > 1500) { var st = Math.ceil(r.length / 1500); r = r.filter(function(_, j) { return j % st === 0; }); }
+        var a = r[0], b = r[r.length - 1]; if (a[0] !== b[0] || a[1] !== b[1]) r = r.concat([a]);
+        it.ring = r;
+        var mnx = 180, mxx = -180, mny = 90, mxy = -90;
+        r.forEach(function(c) { mnx = Math.min(mnx, c[0]); mxx = Math.max(mxx, c[0]); mny = Math.min(mny, c[1]); mxy = Math.max(mxy, c[1]); });
+        it.lat = (mny + mxy) / 2; it.lon = (mnx + mxx) / 2;
+      });
+      var existing = {}; fields.forEach(function(f, i) { existing[String(f.name).toLowerCase()] = i; });
+      var nNew = 0, nUpd = 0; items.forEach(function(it) { if (existing[it.name.toLowerCase()] !== undefined) nUpd++; else nNew++; });
+      var sample = items.slice(0, 6).map(function(it) { return it.name; }).join(', ') + (items.length > 6 ? ', ...' : '');
+      if (!window.confirm('Import ' + items.length + ' fields from ' + file.name + '?\n\n' + nNew + ' new, ' + nUpd + ' existing fields (same name) get this boundary.\n\nNames: ' + sample)) { setStatus('Bulk import cancelled.', ''); return; }
+      var done = 0, bounds = [];
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i], idx = existing[it.name.toLowerCase()], f;
+        var acres = Math.round(bdAreaAcres(it.ring.slice(0, -1)) * 100) / 100;
+        if (idx !== undefined) { f = fields[idx]; }
+        else { f = { name: it.name, color: TAG_COLORS[fields.length % TAG_COLORS.length], lat: it.lat, lon: it.lon, crop: null, plantingDate: null, maturitySelect: null }; }
+        f.boundary = { type: 'Polygon', coordinates: [it.ring] }; f.areaAcres = acres;
+        try { var id = await saveFieldToDB(f); if (idx === undefined) { f.id = id; fields.push(f); existing[it.name.toLowerCase()] = fields.length - 1; } } catch (e) { console.log('bulk save error:', e); }
+        bounds.push(it.ring.map(function(c) { return [c[1], c[0]]; }));
+        done++; setStatus('Importing fields... ' + done + ' of ' + items.length, 'ok');
+      }
+      renderTags(); drawFieldBoundaries(); bdUpdateButtons();
+      try { leafletMap.fitBounds(L.latLngBounds([].concat.apply([], bounds)), { maxZoom: 15, padding: [20, 20] }); } catch (e) {}
+      setStatus('Imported ' + done + ' fields (' + nNew + ' new, ' + nUpd + ' updated) with boundaries.', 'ok');
+    } catch (e) {
+      console.log('bulk import error:', e);
+      setStatus('Could not read that file. Try a zipped shapefile in lat/lon (WGS84), KML or GeoJSON.', '');
+    }
+  };
+
   // ─── FIELD ONLY mask + per-field NDVI stats (computed from Sentinel-2 tiles, clipped to the boundary) ───
   window.bdMaskOn = true; window.bdMask = null; window.bdStatsCache = {}; window.bdStatsTimer = null;
 
@@ -5683,6 +5757,8 @@ initAuth();
     + '<li>Enter a rate of <b>0</b>, click <b>Export</b>, choose <b>Generic (Shapefile)</b> and <b>Download</b>.</li>'
     + '<li>Do not use the prescription. Only the outline matters. Keep the download as a .zip.</li></ol>'
     + '<div style="color:#fff;font-weight:bold;">THEN: bring it into Agricast</div>'
+    + '<div style="color:#00ffa3;margin:4px 0;">Many fields at once: tap <b>BULK IMPORT FIELDS</b> at the top and choose the .zip. Every polygon becomes a field, named from the file (Name, Field or Field_Name column). Needs Pro and a signed-in account. Same-name fields just get the boundary.</div>'
+    + '<div style="color:#fff;font-weight:bold;">One field at a time:</div>'
     + '<ol style="margin:4px 0 8px 18px;padding:0;">'
     + '<li>Make sure the field exists in your list. Use <b>+ ADD FIELD</b> with the map centered on it.</li>'
     + '<li>Tap that field to select it.</li>'
@@ -5699,6 +5775,12 @@ initAuth();
   addBtn.style.cssText = 'width:100%;padding:11px;margin-bottom:8px;font-weight:900;letter-spacing:1px;';
   addBtn.onclick = function() { try { ensureMap(); var c = leafletMap.getCenter(); openPinModal(c.lat, c.lng); document.getElementById('pinModalCoords').textContent = 'At the center of your map (' + c.lat.toFixed(5) + ', ' + c.lng.toFixed(5) + ')'; } catch (e) { console.log('add field error:', e); } };
   d.insertBefore(addBtn, document.getElementById('fdPull'));
+  var bulkBtn = document.createElement('button'); bulkBtn.id = 'fdBulkBtn'; bulkBtn.innerHTML = '&#11014; BULK IMPORT FIELDS'; bulkBtn.title = 'Add many fields with names and boundaries from one shapefile .zip, KML or GeoJSON';
+  bulkBtn.style.cssText = 'width:100%;padding:9px;margin-bottom:8px;font-weight:bold;letter-spacing:1px;font-size:11px;';
+  var bulkIn = document.createElement('input'); bulkIn.type = 'file'; bulkIn.accept = '.zip,.kml,.geojson,.json'; bulkIn.style.display = 'none';
+  bulkIn.onchange = function() { if (window.bulkImportFields) window.bulkImportFields(bulkIn); };
+  bulkBtn.onclick = function() { bulkIn.click(); };
+  d.insertBefore(bulkBtn, document.getElementById('fdPull')); d.appendChild(bulkIn);
   panel.style.display = 'none';
   var tools = document.getElementById('fdTools');
   ['bdDrawBtn','bdCircleBtn','bdCircleCtl','bdImportBtn','bdUndoBtn','bdDoneBtn','bdCancelBtn','bdRemoveBtn','bdCmpBtn','bdOnlyBtn','bdTrendBtn'].forEach(function(id) { var e = document.getElementById(id); if (e) tools.appendChild(e); });
