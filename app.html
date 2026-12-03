@@ -6301,6 +6301,11 @@ initAuth();
   var DATE_KEYS = ['date', 'sampledate', 'datesampled', 'sampledon', 'collected', 'collectiondate', 'dateofsample', 'datecollected', 'samplingdate'];
   var DEPTH_KEYS = ['depth', 'sampledepth', 'depthin', 'depthinches', 'depthcm', 'depthrange'];
   var LAB_KEYS = ['lab', 'laboratory', 'labname'];
+  var LAT_KEYS = ['lat', 'latitude', 'y', 'ylat', 'gpslat'];
+  var LON_KEYS = ['lon', 'long', 'lng', 'longitude', 'x', 'xlon', 'gpslon', 'gpslong'];
+  function pk(fid, d, dp, la, lo) { return fid + '|' + (d || '') + '|' + (dp || '') + '|' + (la == null ? '' : (+la).toFixed(6)) + '|' + (lo == null ? '' : (+lo).toFixed(6)); }
+  function inRing(x, y, ring) { var ins = false; for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) { var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1]; if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) ins = !ins; } return ins; }
+  function fieldAt(lat, lon) { for (var i = 0; i < fields.length; i++) { var f = fields[i]; if (f.id && f.boundary && f.boundary.coordinates && inRing(lon, lat, f.boundary.coordinates[0])) return f; } return null; }
   function findCol(hdrs, keys) { for (var k = 0; k < keys.length; k++) { for (var i = 0; i < hdrs.length; i++) if (norm(hdrs[i]) === keys[k]) return i; } return -1; }
   var ORDER = ['ph', 'bufferph', 'om', 'organicmatter', 'p', 'phosphorus', 'bray', 'olsen', 'k', 'potassium', 'n', 'nitrate', 'no3n', 'no3', 'ammonium', 's', 'sulfur', 'zn', 'zinc', 'fe', 'mn', 'cu', 'b', 'boron', 'ca', 'calcium', 'mg', 'magnesium', 'na', 'sodium', 'cec', 'ec', 'salts', 'solublesalts'];
   function colRank(h) { var b = norm(String(h).split(/[\s(\[]/)[0]); var i = ORDER.indexOf(b); return i < 0 ? 1000 : i; }
@@ -6316,35 +6321,39 @@ initAuth();
       var rows = parseCSV(await file.text());
       if (rows.length < 2) { say('No data rows found. The first row needs column headers, then one row per soil sample.', 'err'); return; }
       var hdrs = rows[0].map(function(h) { return h.trim(); });
-      var cF = findCol(hdrs, FIELD_KEYS), cD = findCol(hdrs, DATE_KEYS), cDp = findCol(hdrs, DEPTH_KEYS), cL = findCol(hdrs, LAB_KEYS);
-      if (cF < 0) { say('Could not find a Field column. Name one column "Field" with each field\u2019s name exactly as it appears in Agricast. Use the template to see the layout.', 'err'); return; }
+      var cF = findCol(hdrs, FIELD_KEYS), cD = findCol(hdrs, DATE_KEYS), cDp = findCol(hdrs, DEPTH_KEYS), cL = findCol(hdrs, LAB_KEYS), cLat = findCol(hdrs, LAT_KEYS), cLon = findCol(hdrs, LON_KEYS);
+      if (cF < 0 && (cLat < 0 || cLon < 0)) { say('Could not find a Field column or Lat and Lon columns. Name one column "Field" (matching your Agricast field names), and/or give each sample Lat and Lon (GPS) so it can be matched to the field it falls inside. Use the template to see the layout.', 'err'); return; }
       if (rows.length - 1 > 5000) { say('That file has ' + (rows.length - 1) + ' rows. Split it into files of 5,000 or fewer.', 'err'); return; }
       var byName = {};
       fields.forEach(function(f) { if (f.id) { var k = norm(f.name); if (k && !byName[k]) byName[k] = f; } });
       var items = [], unmatched = {}, nUn = 0, badDates = 0;
       for (var r = 1; r < rows.length; r++) {
-        var row = rows[r], nm = (row[cF] || '').trim(); if (!nm) continue;
-        var f = byName[norm(nm)];
-        if (!f) { unmatched[nm] = 1; nUn++; continue; }
+        var row = rows[r], nm = cF >= 0 ? (row[cF] || '').trim() : '';
+        var lat = cLat >= 0 ? parseFloat(row[cLat]) : NaN, lon = cLon >= 0 ? parseFloat(row[cLon]) : NaN;
+        var hasPt = isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
+        if (!nm && !hasPt) continue;
+        var f = nm ? byName[norm(nm)] : null;
+        if (!f && hasPt) f = fieldAt(lat, lon);
+        if (!f) { unmatched[nm || (lat.toFixed(5) + ',' + lon.toFixed(5))] = 1; nUn++; continue; }
         var vals = {};
         hdrs.forEach(function(h, ci) {
-          if (!h || ci === cF || ci === cD || ci === cDp || ci === cL) return;
+          if (!h || ci === cF || ci === cD || ci === cDp || ci === cL || ci === cLat || ci === cLon) return;
           var v = (row[ci] || '').trim(); if (v === '') return;
           vals[h] = /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
         });
         if (!Object.keys(vals).length) continue;
         var dt = cD >= 0 ? parseDate(row[cD]) : null; if (cD >= 0 && (row[cD] || '').trim() && !dt) badDates++;
-        items.push({ field: f, sample_date: dt, depth: cDp >= 0 ? (row[cDp] || '').trim() || null : null, lab: cL >= 0 ? (row[cL] || '').trim() || null : null, values_json: vals });
+        items.push({ field: f, lat: hasPt ? lat : null, lon: hasPt ? lon : null, sample_date: dt, depth: cDp >= 0 ? (row[cDp] || '').trim() || null : null, lab: cL >= 0 ? (row[cL] || '').trim() || null : null, values_json: vals });
       }
       if (!items.length) { var un0 = Object.keys(unmatched); say('No rows matched a field. Field names in the file must match your Agricast field names (capitals and spacing don\u2019t matter).' + (un0.length ? '\nNot matched: ' + un0.slice(0, 8).join(', ') + (un0.length > 8 ? ', ...' : '') : ''), 'err', true); return; }
       var ids = {}; items.forEach(function(it) { ids[it.field.id] = 1; }); var idList = Object.keys(ids), have = {};
       for (var c0 = 0; c0 < idList.length; c0 += 50) {
-        var ex = await supa.from('soil_tests').select('field_id,sample_date,depth').in('field_id', idList.slice(c0, c0 + 50));
+        var ex = await supa.from('soil_tests').select('field_id,sample_date,depth,lat,lon').in('field_id', idList.slice(c0, c0 + 50));
         if (ex.error) throw new Error(ex.error.message);
-        (ex.data || []).forEach(function(e) { have[e.field_id + '|' + (e.sample_date || '') + '|' + (e.depth || '')] = 1; });
+        (ex.data || []).forEach(function(e) { have[pk(e.field_id, e.sample_date, e.depth, e.lat, e.lon)] = 1; });
       }
       var fresh = [], dup = 0, seenNew = {};
-      items.forEach(function(it) { var k = it.field.id + '|' + (it.sample_date || '') + '|' + (it.depth || ''); if (have[k] || seenNew[k]) { dup++; return; } seenNew[k] = 1; fresh.push(it); });
+      items.forEach(function(it) { var k = pk(it.field.id, it.sample_date, it.depth, it.lat, it.lon); if (have[k] || seenNew[k]) { dup++; return; } seenNew[k] = 1; fresh.push(it); });
       var fNames = {}; fresh.forEach(function(it) { fNames[it.field.id] = 1; });
       var un = Object.keys(unmatched);
       var msg = 'Upload ' + fresh.length + ' soil test rows to ' + Object.keys(fNames).length + ' fields from ' + file.name + '?'
@@ -6357,7 +6366,7 @@ initAuth();
       for (var s0 = 0; s0 < fresh.length; s0 += 100) {
         var chunk = fresh.slice(s0, s0 + 100);
         say('Saving soil tests... ' + Math.min(s0 + 100, fresh.length) + ' of ' + fresh.length, '', true);
-        var res = await supa.from('soil_tests').insert(chunk.map(function(it) { return { user_id: currentUser.id, field_id: it.field.id, sample_date: it.sample_date, depth: it.depth, lab: it.lab, values_json: it.values_json }; }));
+        var res = await supa.from('soil_tests').insert(chunk.map(function(it) { return { user_id: currentUser.id, field_id: it.field.id, sample_date: it.sample_date, depth: it.depth, lab: it.lab, lat: it.lat, lon: it.lon, values_json: it.values_json }; }));
         if (res.error) { failed += chunk.length; lastErr = res.error.message; console.log('soil insert error:', res.error); } else done += chunk.length;
       }
       if (failed) say('Saved ' + done + ' of ' + fresh.length + ' rows. ' + failed + ' failed (' + lastErr + '). Upload the file again; rows already saved are skipped.', 'err', true);
@@ -6374,7 +6383,7 @@ initAuth();
   document.body.appendChild(fileIn);
 
   window.soilTemplate = function() {
-    var csv = 'Field,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC\r\nNorth 80,10/14/2026,0-6,Ward Labs,6.8,2.4,22,310,14,9,1.1,18.5\r\nNorth 80,10/14/2026,6-24,Ward Labs,7.0,1.6,9,240,22,12,0.7,16.2\r\n';
+    var csv = 'Field,Lat,Lon,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC\r\nNorth 80,40.30512,-102.29481,10/14/2026,0-6,Ward Labs,6.8,2.4,22,310,14,9,1.1,18.5\r\nNorth 80,40.30533,-102.29320,10/14/2026,0-6,Ward Labs,7.0,1.9,15,260,12,8,0.9,16.2\r\n';
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'agricast-soil-test-template.csv';
     document.body.appendChild(a); a.click(); setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   };
@@ -6392,7 +6401,7 @@ initAuth();
     var btn = 'background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:6px 10px;cursor:pointer;letter-spacing:1px;margin:0 6px 6px 0;';
     var head = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><b style="letter-spacing:1px;color:#00c8ff;">&#129514; SOIL TESTS' + (f ? ' \u00b7 ' + esc(f.name) : '') + '</b><span id="soilX" style="cursor:pointer;color:#7ab8d4;padding:4px 8px;">&#10005;</span></div>';
     var bar = '<div><button id="soilUp" style="' + btn + 'color:#00ffa3;">&#11014; UPLOAD CSV (MANY FIELDS)</button><button id="soilTpl" style="' + btn + '">TEMPLATE</button>' + (f ? '<button id="soilDel" style="' + btn + 'color:#f87171;">DELETE THIS FIELD\u2019S TESTS</button>' : '') + '</div>';
-    var note = '<div style="color:#3a6a94;font-size:10px;margin:2px 0 10px;">Upload a lab CSV with a Field column (matching your Agricast field names), plus Date, Depth and any test columns (pH, OM, P, K...). One file can cover many fields.</div>';
+    var note = '<div style="color:#3a6a94;font-size:10px;margin:2px 0 10px;">Upload a lab CSV with a Field column (matching your Agricast field names) and/or Lat and Lon columns for GPS grid points (each point goes to the field it falls inside), plus Date, Depth and any test columns (pH, OM, P, K...). One file can cover many fields.</div>';
     function wire() {
       bx.querySelector('#soilX').onclick = closeModal;
       bx.querySelector('#soilUp').onclick = function() { fileIn.click(); };
@@ -6408,10 +6417,11 @@ initAuth();
     if (!f) { bx.innerHTML = head + bar + note + '<div style="color:#7ab8d4;">To see a field\u2019s tests, right-click the field (or press and hold on a phone) and choose Soil tests.</div>'; wire(); return; }
     if (!f.id) { bx.innerHTML = head + '<div>Save this field first (sign in) to attach soil tests.</div>'; wire(); return; }
     bx.innerHTML = head + bar + note + '<div style="color:#7ab8d4;">Loading...</div>'; wire();
-    var q = await supa.from('soil_tests').select('sample_date,depth,lab,values_json').eq('field_id', f.id).order('sample_date', { ascending: false, nullsFirst: false }).limit(500);
+    var q = await supa.from('soil_tests').select('sample_date,depth,lab,lat,lon,values_json').eq('field_id', f.id).order('sample_date', { ascending: false, nullsFirst: false }).limit(500);
     if (!document.getElementById('soilModal')) return;
     if (q.error) { bx.innerHTML = head + bar + '<div style="color:#f87171;">Could not load tests (' + esc(q.error.message) + ').</div>'; wire(); return; }
     var data = q.data || [];
+    data.forEach(function(t) { if (t.lat != null) t.values_json = Object.assign({}, t.values_json, { Lat: Math.round(t.lat * 1e6) / 1e6, Lon: Math.round(t.lon * 1e6) / 1e6 }); });
     if (!data.length) { bx.innerHTML = head + bar + note + '<div style="color:#7ab8d4;">No soil tests saved for this field yet.</div>'; wire(); return; }
     var cols = [], seen = {}; data.forEach(function(t) { Object.keys(t.values_json || {}).forEach(function(k) { if (!seen[k]) { seen[k] = 1; cols.push(k); } }); });
     cols.sort(function(a, b) { return colRank(a) - colRank(b); });
@@ -6453,7 +6463,7 @@ initAuth();
     if (!currentUser || guestMode) { setStatus('Sign in to see soil tests on the map.', ''); return false; }
     var rows = [], from = 0;
     for (;;) {
-      var q = await supa.from('soil_tests').select('id,field_id,sample_date,depth,values_json').order('id').range(from, from + 999);
+      var q = await supa.from('soil_tests').select('id,field_id,sample_date,depth,lat,lon,values_json').order('id').range(from, from + 999);
       if (q.error) { setStatus('Could not load soil tests (' + q.error.message + ').', 'err'); return false; }
       rows = rows.concat(q.data || []);
       if (!q.data || q.data.length < 1000 || rows.length >= 10000) break; from += 1000;
@@ -6472,9 +6482,10 @@ initAuth();
     }
     return true;
   }
-  function valueFor(fid, mk) {
+  var ptLayer = null;
+  function bestOf(rows, mk) {
     var best = null;
-    (byField[fid] || []).forEach(function(r) {
+    (rows || []).forEach(function(r) {
       var v = r.values_json || {}, val = null;
       Object.keys(v).forEach(function(h) { if (base(h) === mk && typeof v[h] === 'number') val = v[h]; });
       if (val == null) return;
@@ -6483,32 +6494,59 @@ initAuth();
     });
     return best;
   }
+  function valueFor(fid, mk) { return bestOf((byField[fid] || []).filter(function(r) { return r.lat == null; }), mk); }
+  function pointsFor(fid, mk) {
+    var g = {}, out = [];
+    (byField[fid] || []).forEach(function(r) { if (r.lat != null && r.lon != null) { var k = (+r.lat).toFixed(6) + ',' + (+r.lon).toFixed(6); (g[k] = g[k] || { lat: +r.lat, lon: +r.lon, rows: [] }).rows.push(r); } });
+    Object.keys(g).forEach(function(k) { var b = bestOf(g[k].rows, mk); if (b) out.push({ lat: g[k].lat, lon: g[k].lon, v: b }); });
+    return out;
+  }
+  function clearPts() { if (ptLayer && window.leafletMap) window.leafletMap.removeLayer(ptLayer); ptLayer = null; }
   function hideLegend() { if (legend) legend.style.display = 'none'; }
   function style() {
-    if (!on || !metric || !window.bdGroup || !window.leafletMap) { hideLegend(); return; }
+    if (!on || !metric || !window.bdGroup || !window.leafletMap) { hideLegend(); clearPts(); return; }
     var fl = fields.filter(function(f) { return f.boundary && f.boundary.coordinates; }), layers = window.bdGroup.getLayers();
     if (layers.length !== fl.length) return;
-    var vals = fl.map(function(f) { return f.id ? valueFor(f.id, metric) : null; });
-    var mn = Infinity, mx = -Infinity; vals.forEach(function(v) { if (v) { mn = Math.min(mn, v.val); mx = Math.max(mx, v.val); } });
-    var lab = labels[metric] || metric;
+    var info = [], pts = [], mn = Infinity, mx = -Infinity;
+    fl.forEach(function(f) {
+      var fv = f.id ? valueFor(f.id, metric) : null, fp = f.id ? pointsFor(f.id, metric) : [];
+      info.push({ fv: fv, np: fp.length });
+      if (fv) { mn = Math.min(mn, fv.val); mx = Math.max(mx, fv.val); }
+      fp.forEach(function(p) { pts.push({ f: f, p: p }); mn = Math.min(mn, p.v.val); mx = Math.max(mx, p.v.val); });
+    });
+    var lab = labels[metric] || metric, anyPts = pts.length > 0;
     fl.forEach(function(f, i) {
-      var poly = layers[i], v = vals[i];
+      var poly = layers[i], d = info[i], v = d.fv;
       if (v) {
         var t = mx > mn ? (v.val - mn) / (mx - mn) : 0.5;
         poly.setStyle({ fillColor: colorAt(t), fillOpacity: 0.62 });
         if (poly.setTooltipContent) poly.setTooltipContent(f.name + (f.areaAcres ? ' · ' + Math.round(f.areaAcres * 10) / 10 + ' ac' : '') + '<br>' + lab + ' ' + fmt(v.val) + (v.date || v.depth ? ' (' + [v.date, v.depth].filter(Boolean).join(', ') + ')' : ''));
+      } else if (d.np) {
+        poly.setStyle({ fillColor: '#000', fillOpacity: 0.05 });
+        if (poly.setTooltipContent) poly.setTooltipContent(f.name + '<br>' + d.np + ' GPS ' + lab + ' samples');
       } else {
         poly.setStyle({ fillColor: '#555', fillOpacity: 0.12 });
         if (poly.setTooltipContent) poly.setTooltipContent(f.name + '<br>no ' + lab + ' test');
       }
     });
+    clearPts();
+    if (anyPts) {
+      ptLayer = L.layerGroup();
+      pts.forEach(function(o) {
+        var t = mx > mn ? (o.p.v.val - mn) / (mx - mn) : 0.5, v = o.p.v;
+        var m = L.circleMarker([o.p.lat, o.p.lon], { radius: 7, color: '#fff', weight: 1.5, fillColor: colorAt(t), fillOpacity: 0.95 });
+        m.bindTooltip(o.f.name + '<br>' + lab + ' ' + fmt(v.val) + (v.date || v.depth ? ' (' + [v.date, v.depth].filter(Boolean).join(', ') + ')' : ''), { sticky: true });
+        m.addTo(ptLayer);
+      });
+      ptLayer.addTo(window.leafletMap);
+    }
     if (!legend) {
       legend = document.createElement('div');
       legend.style.cssText = 'position:absolute;left:10px;bottom:30px;z-index:1000;background:rgba(13,21,32,.92);border:1px solid #2a5278;color:#e8f4ff;font:11px/1.4 monospace;padding:7px 10px;pointer-events:none;';
       window.leafletMap.getContainer().appendChild(legend);
     }
     var grad = 'linear-gradient(to right,' + [0, .25, .5, .75, 1].map(colorAt).join(',') + ')';
-    legend.innerHTML = '<div style="color:#7ab8d4;letter-spacing:1px;">SOIL · ' + lab.replace(/[<>&"]/g, '') + '</div><div style="width:150px;height:10px;margin:4px 0 2px;background:' + grad + ';"></div><div style="display:flex;justify-content:space-between;width:150px;"><span>' + (isFinite(mn) ? fmt(mn) : '-') + '</span><span>' + (isFinite(mx) ? fmt(mx) : '-') + '</span></div><div style="color:#3a6a94;font-size:10px;">latest test per field</div>';
+    legend.innerHTML = '<div style="color:#7ab8d4;letter-spacing:1px;">SOIL · ' + lab.replace(/[<>&"]/g, '') + '</div><div style="width:150px;height:10px;margin:4px 0 2px;background:' + grad + ';"></div><div style="display:flex;justify-content:space-between;width:150px;"><span>' + (isFinite(mn) ? fmt(mn) : '-') + '</span><span>' + (isFinite(mx) ? fmt(mx) : '-') + '</span></div><div style="color:#3a6a94;font-size:10px;">latest test per ' + (anyPts ? 'GPS point' : 'field') + '</div>';
     legend.style.display = 'block';
   }
   var _d = window.drawFieldBoundaries;
