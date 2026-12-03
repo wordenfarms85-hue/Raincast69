@@ -6197,12 +6197,37 @@ initAuth();
     menu.appendChild(h);
     menu.appendChild(item('✎ Rename', function() { renameFieldPrompt(i); }));
     if (f.boundary) menu.appendChild(item('✂ Split field', function() { try { loadField(i); } catch (e) {} startSplitDraw(); }, '#ffb000'));
+    menu.appendChild(item('\u{1F69C} Farm: ' + (f.farm || 'none') + ' \u25B8', function() { farmMenu(i, x, y); }));
     menu.appendChild(item('✕ Delete', function() { deleteField({ stopPropagation: function() {} }, i); }, '#f87171'));
     document.body.appendChild(menu);
     var w = menu.offsetWidth, hh = menu.offsetHeight;
     menu.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + 'px';
     menu.style.top = Math.max(4, Math.min(y, window.innerHeight - hh - 4)) + 'px';
   };
+  window.setFieldFarm = async function(i, name) {
+    var f = fields[i]; if (!f) return;
+    var old = f.farm || null; name = name ? String(name).replace(/[<>]/g, '').trim().slice(0, 30) : null; if (name === '') name = null;
+    if (name === old) return;
+    f.farm = name; if (name) addFarmName(name);
+    try { await saveFieldToDB(f); } catch (e) { f.farm = old; setStatus('Could not change the farm. Nothing was changed.', 'err'); return; }
+    renderTags(); try { drawFieldBoundaries(); } catch (e) {}
+    setStatus(f.name + (name ? ' moved to ' + name + '.' : ' removed from its farm.') + (curFarm && curFarm !== name && !(curFarm === '__none' && !name) ? ' (Hidden by the current farm filter. Switch the filter to All to see it.)' : ''), 'ok');
+  };
+  function farmMenu(i, x, y) {
+    var f = fields[i]; if (!f) return; close();
+    menu = document.createElement('div');
+    menu.style.cssText = 'position:fixed;z-index:4000;min-width:170px;max-height:70vh;overflow:auto;background:#0d1520;border:1px solid #2a5278;color:#e8f4ff;font:12px monospace;box-shadow:0 6px 24px rgba(0,0,0,.7);';
+    var h = document.createElement('div'); h.textContent = 'Move ' + f.name + ' to:';
+    h.style.cssText = 'padding:8px 16px;color:#7ab8d4;font-size:10px;letter-spacing:1px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    menu.appendChild(h);
+    getFarms().forEach(function(n) { menu.appendChild(item((f.farm === n ? '✓ ' : '   ') + n, function() { setFieldFarm(i, n); }, f.farm === n ? '#00ffa3' : null)); });
+    menu.appendChild(item('+ New farm...', function() { var n = window.prompt('New farm name:', ''); if (n && n.trim()) setFieldFarm(i, n); }, '#00c8ff'));
+    if (f.farm) menu.appendChild(item('No farm', function() { setFieldFarm(i, null); }, '#7ab8d4'));
+    document.body.appendChild(menu);
+    var w = menu.offsetWidth, hh = menu.offsetHeight;
+    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + 'px';
+    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - hh - 4)) + 'px';
+  }
   function idxOf(el) {
     var t = el.closest && el.closest('.field-tag'); if (!t) return -1;
     var m = /loadField\((\d+)\)/.exec(t.getAttribute('onclick') || ''); return m ? parseInt(m[1], 10) : -1;
