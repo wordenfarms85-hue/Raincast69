@@ -416,6 +416,7 @@ window.addEventListener('load',function(){setTimeout(go,3500);});
       <button id="bdDoneBtn" onclick="finishBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10003; DONE</button>
       <button id="bdCancelBtn" onclick="cancelBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10005; CANCEL</button>
       <button id="bdRemoveBtn" onclick="removeBoundary()" title="Remove this field's boundary" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">REMOVE BOUNDARY</button>
+      <button id="bdCmpBtn" onclick="toggleCompare()" title="Pick several fields (tap their boundaries or names) and compare their imagery to each other" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9638; COMPARE FIELDS OFF</button>
       <button id="bdOnlyBtn" onclick="toggleFieldOnly()" title="Dim everything outside the active field so only its imagery shows" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9703; FIELD ONLY OFF</button>
       <button id="bdTrendBtn" onclick="toggleTrend()" title="Chart this field's NDVI every two weeks over the last year" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#128200; SEASON TREND</button>
       <input type="range" id="ndviOpacity" min="20" max="100" value="80" oninput="setNDVIStrength(this.value)" title="NDVI strength" style="display:none;width:84px;accent-color:#00ffa3;">
@@ -2143,6 +2144,7 @@ async function addTag() {
 }
 
 async function loadField(i) {
+  if (window.bdCmpOn && fields[i] && fields[i].boundary && window.bdCmpToggle) window.bdCmpToggle(fields[i]);
   activeField = i;
   var f = fields[i];
   // Fly the map to the field right away (does not wait on the forecast)
@@ -3658,6 +3660,7 @@ function ensureMap() {
     show('bdUndoBtn', dr); show('bdDoneBtn', dr); show('bdCancelBtn', dr);
     show('bdRemoveBtn', !dr && !!(f && f.boundary));
     show('bdOnlyBtn', !dr && !!(f && f.boundary));
+    show('bdCmpBtn', !dr && (fields || []).filter(function(x) { return x.boundary; }).length >= 2);
     show('bdTrendBtn', !dr && !!(f && f.boundary));
     var db = document.getElementById('bdDrawBtn');
     if (db) db.innerHTML = '&#9998; ' + (f && f.boundary ? 'REDRAW' : 'DRAW') + ' BOUNDARY';
@@ -3670,7 +3673,7 @@ function ensureMap() {
     (fields || []).forEach(function(f, i) {
       if (!f.boundary || !f.boundary.coordinates) return;
       var ring = f.boundary.coordinates[0].map(function(c) { return [c[1], c[0]]; });
-      var act = (i === activeField);
+      var act = (i === activeField) || (window.bdCmpOn && window.bdCmpHas(f));
       var poly = L.polygon(ring, { color: f.color || '#00c8ff', weight: act ? 3 : 2, fillOpacity: act ? 0.12 : 0.06, interactive: true });
       poly.bindTooltip(f.name + (f.areaAcres ? ' · ' + Math.round(f.areaAcres * 10) / 10 + ' ac' : ''), { sticky: true });
       poly.on('click', function(ev) { if (window.bdDrawing) { addBoundaryPoint(ev.latlng); L.DomEvent.stopPropagation(ev); } else { L.DomEvent.stopPropagation(ev); loadField(i); } });
@@ -3872,10 +3875,32 @@ function ensureMap() {
     var btn = document.getElementById('bdOnlyBtn');
     if (btn) { btn.innerHTML = '&#9703; FIELD ONLY ' + (window.bdMaskOn ? 'ON' : 'OFF'); btn.style.color = window.bdMaskOn ? '#00ffa3' : '#7ab8d4'; btn.style.borderColor = window.bdMaskOn ? '#00ffa3' : '#2a5278'; }
     if (!window.bdMaskOn || !f || !f.boundary) return;
-    var hole = f.boundary.coordinates[0].map(function(c) { return [c[1], c[0]]; });
-    window.bdMask = L.polygon([[[-85, -180], [-85, 180], [85, 180], [85, -180]], hole], { stroke: false, fillColor: '#05080d', fillOpacity: 0.9, interactive: false }).addTo(leafletMap);
+    var holes = (window.bdCmpOn ? window.bdCmpList() : [f]).map(function(x) { return x.boundary.coordinates[0].map(function(c) { return [c[1], c[0]]; }); });
+    window.bdMask = L.polygon([[[-85, -180], [-85, 180], [85, 180], [85, -180]]].concat(holes), { stroke: false, fillColor: '#05080d', fillOpacity: 0.9, interactive: false }).addTo(leafletMap);
     if (window.bdGroup) window.bdGroup.eachLayer(function(l) { if (l.bringToFront) l.bringToFront(); });
   }
+
+  // ─── COMPARE FIELDS: several boundaries at once, shared color scale, ranked list ───
+  window.bdCmpOn = false; window.bdCmpIds = [];
+  function cmpKey(f) { return String(f.id || f.name); }
+  window.bdCmpHas = function(f) { return window.bdCmpIds.indexOf(cmpKey(f)) >= 0; };
+  window.bdCmpList = function() { return (fields || []).filter(function(x) { return x.boundary && x.boundary.coordinates && window.bdCmpHas(x); }); };
+  window.bdCmpToggle = function(f) {
+    var k = cmpKey(f), i = window.bdCmpIds.indexOf(k);
+    if (i >= 0) window.bdCmpIds.splice(i, 1); else window.bdCmpIds.push(k);
+    setTimeout(function() { drawFieldBoundaries(); window.scheduleFieldNDVI(); }, 0);
+  };
+  window.toggleCompare = function() {
+    window.bdCmpOn = !window.bdCmpOn;
+    window.bdCmpIds = [];
+    var f = bdActive();
+    if (window.bdCmpOn && f && f.boundary) window.bdCmpIds.push(cmpKey(f));
+    var b = document.getElementById('bdCmpBtn');
+    if (b) { b.innerHTML = '&#9638; COMPARE FIELDS ' + (window.bdCmpOn ? 'ON' : 'OFF'); b.style.color = window.bdCmpOn ? '#ffb84d' : '#7ab8d4'; b.style.borderColor = window.bdCmpOn ? '#ffb84d' : '#2a5278'; }
+    if (window.bdCmpOn) { window.bdMaskOn = true; setStatus('Compare on: tap field boundaries or names to add or remove them. Turn NDVI on to see the comparison.', ''); }
+    drawFieldBoundaries();
+    if (window.bdCmpOn) window.scheduleFieldNDVI(); else { window.scheduleFieldNDVI(); }
+  };
 
   window.toggleFieldOnly = function() {
     var f = bdActive();
@@ -3893,10 +3918,7 @@ function ensureMap() {
 
   function bdHideStats() { var s = document.getElementById('bdStats'); if (s) s.style.display = 'none'; if (window.bdStretch) { window.bdStretch = null; if (window.rebuildS2Layer) window.rebuildS2Layer(); } }
 
-  async function computeFieldNDVI() {
-    var f = bdActive(), box = document.getElementById('bdStats');
-    if (!box) return;
-    if (!f || !f.boundary || !window.ndviOn || !window.ndviSearchId) { bdHideStats(); return; }
+  async function bdStatsFor(f, box) {
     var savi = window.ndviIndex === 'savi';
     var ring = f.boundary.coordinates[0];
     var key = (f.id || f.name) + '|' + ring.length + '|' + ring[0][0] + '|' + window.ndviSearchId + '|' + window.ndviIndex;
@@ -3935,7 +3957,7 @@ function ensureMap() {
       var img = cx.getImageData(0, 0, cv.width, cv.height).data, msk = mx.getImageData(0, 0, mc.width, mc.height).data;
       var vals = [];
       for (var i = 0; i < img.length; i += 4) if (msk[i + 3] > 200 && img[i + 3] > 0) vals.push(img[i] / 255 * (hi - lo) + lo);
-      if (vals.length < 5) { box.textContent = f.name + ': no clear imagery inside this field for this date. Try another week with the arrows.'; return; }
+      if (vals.length < 5) { box.textContent = f.name + ': no clear imagery inside this field for this date. Try another week with the arrows.'; return null; }
       vals.sort(function(a, b) { return a - b; });
       var sum = 0; vals.forEach(function(v) { sum += v; });
       var mean = sum / vals.length, sd = 0; vals.forEach(function(v) { sd += (v - mean) * (v - mean); }); sd = Math.sqrt(sd / vals.length);
@@ -3944,6 +3966,52 @@ function ensureMap() {
       res = { p02: q(0.02), p98: q(0.98), mean: mean, sd: sd, p10: q(0.1), p90: q(0.9), min: vals[0], max: vals[vals.length - 1], n: vals.length, acres: vals.length * ppx * ppx / 4046.8564, weak: vals.filter(function(v) { return v < mean - sd; }).length / vals.length };
       window.bdStatsCache[key] = res;
     }
+    return res;
+  }
+
+  async function bdCompareStats(box) {
+    var list = window.bdCmpList(), savi = window.ndviIndex === 'savi', nm = savi ? 'SAVI' : 'NDVI';
+    var sig = list.map(cmpKey).join(',') + '|' + window.ndviSearchId + '|' + window.ndviIndex;
+    window.bdCmpSig = sig;
+    if (!list.length) { box.style.display = 'block'; box.textContent = 'COMPARE: tap two or more field boundaries (or names) to compare them.'; if (window.bdStretch) { window.bdStretch = null; window.rebuildS2Layer(); } return; }
+    box.style.display = 'block';
+    var rows = [];
+    for (var i = 0; i < list.length; i++) {
+      box.textContent = 'COMPARE: reading ' + nm + ' for ' + list[i].name + ' (' + (i + 1) + ' of ' + list.length + ')...';
+      var rs = await bdStatsFor(list[i], { style: {} });
+      if (window.bdCmpSig !== sig || !window.bdCmpOn || !window.ndviOn) return;
+      if (rs) rows.push({ f: list[i], r: rs });
+    }
+    if (!rows.length) { box.textContent = 'COMPARE: no clear imagery inside the selected fields for this date.'; return; }
+    var lo = Math.min.apply(null, rows.map(function(x) { return x.r.p02; })), hi = Math.max.apply(null, rows.map(function(x) { return x.r.p98; }));
+    if (hi - lo < 0.06) { var m = (hi + lo) / 2; lo = m - 0.03; hi = m + 0.03; }
+    var oldS = window.bdStretch, newS = { lo: lo, hi: hi, index: savi ? 'savi' : 'ndvi' };
+    window.bdStretch = newS;
+    if (!oldS || oldS.lo !== lo || oldS.hi !== hi || oldS.index !== newS.index) window.rebuildS2Layer();
+    rows.sort(function(a, b) { return b.r.mean - a.r.mean; });
+    var best = rows[0].r.mean, r2 = function(v) { return v.toFixed(2); };
+    var html = '<span style="color:#ffb84d;font-weight:bold;">COMPARE ' + nm + ' &middot; ' + rows.length + ' fields, best to worst</span> <span style="color:#7ab8d4;">' + ndviDateLabel() + '</span>';
+    rows.forEach(function(x, i) {
+      var w = Math.max(4, Math.min(100, (x.r.mean - lo) / (hi - lo) * 100));
+      html += '<div style="margin-top:5px;"><span style="color:#fff;">' + (i + 1) + '. ' + x.f.name + '</span>'
+        + (x.f.areaAcres ? ' <span style="color:#7ab8d4;">' + (Math.round(x.f.areaAcres * 10) / 10) + ' ac</span>' : '')
+        + ' &middot; <span style="color:#00ffa3;">avg ' + r2(x.r.mean) + '</span>'
+        + (i ? ' <span style="color:#f87171;">' + r2(x.r.mean - best) + ' vs best</span>' : ' <span style="color:#00ffa3;">best</span>')
+        + '<div style="height:6px;background:#16273a;margin:2px 0;"><div style="height:6px;width:' + w + '%;background:' + (x.f.color || '#00c8ff') + ';"></div></div>'
+        + '<span style="color:#7ab8d4;">range ' + r2(x.r.p10) + ' to ' + r2(x.r.p90) + ' &middot; ' + Math.round(x.r.weak * 100) + '% weak</span></div>';
+    });
+    html += '<div style="margin-top:6px;color:#ffb84d;">Colors use one shared scale across all selected fields (red = ' + r2(lo) + ', green = ' + r2(hi) + '), so a field that looks greener really is greener.</div>';
+    box.innerHTML = html;
+  }
+
+  async function computeFieldNDVI() {
+    var f = bdActive(), box = document.getElementById('bdStats');
+    if (!box) return;
+    if (window.bdCmpOn && window.ndviOn && window.ndviSearchId) { await bdCompareStats(box); return; }
+    if (!f || !f.boundary || !window.ndviOn || !window.ndviSearchId) { bdHideStats(); return; }
+    var savi = window.ndviIndex === 'savi';
+    var res = await bdStatsFor(f, box);
+    if (!res) return;
     if (bdActive() !== f || !window.ndviOn) return;
     // FIELD ONLY: stretch the colors to this field's own range so it is compared only to itself
     var oldS = window.bdStretch, newS = null;
