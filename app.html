@@ -2144,7 +2144,13 @@ async function addTag() {
 }
 
 async function loadField(i) {
-  if (window.bdCmpOn && fields[i] && fields[i].boundary && window.bdCmpToggle) window.bdCmpToggle(fields[i]);
+  if (window.bdCmpOn && fields[i] && fields[i].boundary && window.bdCmpToggle) {
+    // COMPARE mode: a tap only adds/removes the field (no map jump)
+    window.bdCmpToggle(fields[i]);
+    if (window.bdCmpHas(fields[i])) activeField = i;
+    renderTags();
+    return;
+  }
   activeField = i;
   var f = fields[i];
   // Fly the map to the field right away (does not wait on the forecast)
