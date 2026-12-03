@@ -3864,7 +3864,7 @@ function ensureMap() {
   };
 
   // ─── FIELD ONLY mask + per-field NDVI stats (computed from Sentinel-2 tiles, clipped to the boundary) ───
-  window.bdMaskOn = false; window.bdMask = null; window.bdStatsCache = {}; window.bdStatsTimer = null;
+  window.bdMaskOn = true; window.bdMask = null; window.bdStatsCache = {}; window.bdStatsTimer = null;
 
   function bdApplyMask() {
     if (window.bdMask) { leafletMap.removeLayer(window.bdMask); window.bdMask = null; }
