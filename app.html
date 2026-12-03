@@ -416,6 +416,7 @@ window.addEventListener('load',function(){setTimeout(go,3500);});
       <button id="bdDoneBtn" onclick="finishBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#00ffa3;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10003; DONE</button>
       <button id="bdCancelBtn" onclick="cancelBoundaryDraw()" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#10005; CANCEL</button>
       <button id="bdRemoveBtn" onclick="removeBoundary()" title="Remove this field's boundary" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">REMOVE BOUNDARY</button>
+      <button id="bdSplitBtn" onclick="startSplitDraw()" title="Split this field in two: draw a line across it. Each piece becomes its own field with its own crop plan and imagery stats." style="display:none;background:#0d1520;border:1px solid #2a5278;color:#ffb000;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9986; SPLIT FIELD</button>
       <button id="bdCmpBtn" onclick="toggleCompare()" title="Pick several fields (tap their boundaries or names) and compare their imagery to each other" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9638; COMPARE FIELDS OFF</button>
       <button id="bdOnlyBtn" onclick="toggleFieldOnly()" title="Dim everything outside the active field so only its imagery shows" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#9703; FIELD ONLY OFF</button>
       <button id="bdTrendBtn" onclick="toggleTrend()" title="Chart this field's NDVI every two weeks over the last year" style="display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;">&#128200; SEASON TREND</button>
@@ -3708,6 +3709,7 @@ function ensureMap() {
     var cc = document.getElementById('bdCircleCtl'); if (cc) cc.style.display = (dr && window.bdMode === 'circle') ? 'inline-flex' : 'none';
     show('bdUndoBtn', dr); show('bdDoneBtn', dr); show('bdCancelBtn', dr);
     show('bdRemoveBtn', !dr && !!(f && f.boundary));
+    show('bdSplitBtn', !dr && !!(f && f.boundary));
     show('bdOnlyBtn', !dr && !!(f && f.boundary));
     show('bdCmpBtn', !dr && (fields || []).filter(function(x) { return x.boundary; }).length >= 2);
     show('bdTrendBtn', !dr && !!(f && f.boundary));
@@ -3777,6 +3779,11 @@ function ensureMap() {
       }
       g.addTo(leafletMap); window.bdTemp = g; return;
     }
+    if (window.bdMode === 'split') {
+      if (ll.length >= 2) L.polyline(ll, { color: '#ffb000', weight: 3, dashArray: '6,5', interactive: false }).addTo(g);
+      ll.forEach(function(p) { L.circleMarker(p, { radius: 5, color: '#fff', weight: 2, fillColor: '#ffb000', fillOpacity: 1, interactive: false }).addTo(g); });
+      g.addTo(leafletMap); window.bdTemp = g; return;
+    }
     if (ll.length >= 3) L.polygon(ll, { color: '#00ffa3', weight: 2, dashArray: '5,5', fillOpacity: 0.12, interactive: false }).addTo(g);
     else if (ll.length === 2) L.polyline(ll, { color: '#00ffa3', weight: 2, dashArray: '5,5', interactive: false }).addTo(g);
     ll.forEach(function(p) { L.circleMarker(p, { radius: 5, color: '#fff', weight: 2, fillColor: '#00ffa3', fillOpacity: 1, interactive: false }).addTo(g); });
@@ -3807,6 +3814,7 @@ function ensureMap() {
     setStatus('Boundary drawing cancelled.', '');
   };
   window.finishBoundaryDraw = function() {
+    if (window.bdMode === 'split') { var sl = window.bdPts.slice(); if (sl.length < 2) { setStatus('Tap at least 2 points: start outside one edge of the field, end outside the opposite edge.', ''); return; } window.cancelBoundaryDraw(); window.bdSplitField(sl); return; }
     if (window.bdMode === 'circle') {
       var cring = bdCircleRing(window.bdPts[0] || [0, 0], window.bdPts[1] || null);
       if (!window.bdPts.length || !cring) { setStatus('Tap the center, then the edge (or type acres).', ''); return; }
@@ -3842,6 +3850,89 @@ function ensureMap() {
     drawFieldBoundaries(); bdUpdateButtons();
     try { await saveFieldToDB(f); } catch (e) {}
     setStatus(f.name + ': boundary removed.', 'ok');
+  };
+
+  // ─── SPLIT FIELD: draw a line across a field, each side becomes its own field ───
+  window.startSplitDraw = function() {
+    var f = bdActive();
+    if (!f || !f.boundary) { setStatus('Tap a field with a boundary first, then split it.', ''); return; }
+    if (!isPro) { setStatus('Splitting a field makes a second field, which is part of Agricast Pro (free plan includes 1 field).', ''); try { document.getElementById('upgradeBar').scrollIntoView({ behavior: 'smooth' }); } catch (e) {} return; }
+    window.bdDrawing = true; window.bdMode = 'split'; window.bdPts = [];
+    try { leafletMap.fitBounds(L.polygon(f.boundary.coordinates[0].map(function(c) { return [c[1], c[0]]; })).getBounds(), { maxZoom: 17, padding: [30, 30] }); } catch (e) {}
+    leafletMap.getContainer().style.cursor = 'crosshair';
+    bdUpdateButtons();
+    setStatus('Splitting ' + f.name + ': tap a point just OUTSIDE one edge, then a point just OUTSIDE the opposite edge (add corner taps in between for a bend), then DONE. The line must cross the boundary exactly twice.', 'ok');
+  };
+
+  // pure geometry: returns { a:[[lon,lat],..closed], b:[..closed] } or { error:'...' }
+  window.bdSplitRing = function(ring, linePts) { // ring [[lon,lat]...] (closed ok), linePts [[lon,lat],...]
+    var pts = ring.slice(); if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+    var n = pts.length; if (n < 3 || linePts.length < 2) return { error: 'Not enough points.' };
+    var lat0 = 0, lon0 = 0; pts.forEach(function(p) { lat0 += p[1]; lon0 += p[0]; }); lat0 /= n; lon0 /= n;
+    var kLat = 111320, kLon = 111320 * Math.cos(lat0 * Math.PI / 180);
+    function pr(p) { return [(p[0] - lon0) * kLon, (p[1] - lat0) * kLat]; }
+    function un(q) { return [q[0] / kLon + lon0, q[1] / kLat + lat0]; }
+    var R = pts.map(pr), Lp = linePts.map(pr);
+    var mnx = 1e12, mxx = -1e12, mny = 1e12, mxy = -1e12;
+    R.forEach(function(q) { mnx = Math.min(mnx, q[0]); mxx = Math.max(mxx, q[0]); mny = Math.min(mny, q[1]); mxy = Math.max(mxy, q[1]); });
+    var ext = 5 * Math.sqrt((mxx - mnx) * (mxx - mnx) + (mxy - mny) * (mxy - mny)) + 100;
+    function push(a, b, d) { var dx = a[0] - b[0], dy = a[1] - b[1], l = Math.sqrt(dx * dx + dy * dy) || 1; return [a[0] + dx / l * d, a[1] + dy / l * d]; }
+    Lp[0] = push(Lp[0], Lp[1], ext); Lp[Lp.length - 1] = push(Lp[Lp.length - 1], Lp[Lp.length - 2], ext);
+    var hits = [];
+    for (var li = 0; li < Lp.length - 1; li++) {
+      var p = Lp[li], r = [Lp[li + 1][0] - p[0], Lp[li + 1][1] - p[1]];
+      for (var ei = 0; ei < n; ei++) {
+        var q = R[ei], q2 = R[(ei + 1) % n], sv = [q2[0] - q[0], q2[1] - q[1]];
+        var den = r[0] * sv[1] - r[1] * sv[0]; if (Math.abs(den) < 1e-12) continue;
+        var t = ((q[0] - p[0]) * sv[1] - (q[1] - p[1]) * sv[0]) / den, u = ((q[0] - p[0]) * r[1] - (q[1] - p[1]) * r[0]) / den;
+        if (t >= 0 && t < 1 && u >= 0 && u < 1) hits.push({ li: li, t: t, ei: ei, u: u, pt: [p[0] + r[0] * t, p[1] + r[1] * t] });
+      }
+    }
+    if (hits.length !== 2) return { error: hits.length < 2 ? 'The line has to cut all the way across the field. Start and end it outside the boundary.' : 'The line crosses the boundary ' + hits.length + ' times. Draw it so it crosses exactly twice (for an odd-shaped field, split in two steps).' };
+    hits.sort(function(x, y) { return (x.li + x.t) - (y.li + y.t); });
+    var H1 = hits[0], H2 = hits[1];
+    var mid = []; for (var k = H1.li + 1; k <= H2.li; k++) mid.push(Lp[k]); // line vertices between the two crossings, in order
+    function walk(h1, h2) { // ring vertices going forward from crossing h1 to crossing h2
+      var cnt = (h2.ei - h1.ei + n) % n; if (h2.ei === h1.ei && h1.u > h2.u) cnt = n;
+      var out = []; for (var k2 = 1; k2 <= cnt; k2++) out.push(R[(h1.ei + k2) % n]); return out;
+    }
+    var A = [H1.pt].concat(walk(H1, H2), [H2.pt], mid.slice().reverse());
+    var B = [H2.pt].concat(walk(H2, H1), [H1.pt], mid);
+    function fin(P) { var o = P.map(un); o.push(o[0]); return o; }
+    return { a: fin(A), b: fin(B) };
+  };
+
+  window.bdSplitField = async function(linePts) {
+    var f = bdActive(); if (!f || !f.boundary) return;
+    var res = bdSplitRing(f.boundary.coordinates[0], linePts.map(function(p) { return [p[1], p[0]]; }));
+    if (res.error) { setStatus(res.error, 'err'); return; }
+    var acA = Math.round(bdAreaAcres(res.a.slice(0, -1)) * 100) / 100, acB = Math.round(bdAreaAcres(res.b.slice(0, -1)) * 100) / 100;
+    if (acA < 0.1 || acB < 0.1) { setStatus('One side would be under 0.1 acres. Move the line so both sides are real pieces.', 'err'); return; }
+    var nameA = (f.name + ' A').slice(0, 30), nameB = (f.name + ' B').slice(0, 30);
+    if (!window.confirm('Split ' + f.name + ' (' + (Math.round((acA + acB) * 10) / 10) + ' ac) into:\n\n' + nameA + ': ' + (Math.round(acA * 10) / 10) + ' ac\n' + nameB + ': ' + (Math.round(acB * 10) / 10) + ' ac\n\nBoth keep the crop, planting date and farm. Change either one after.')) { setStatus('Split cancelled.', ''); return; }
+    function ctr(ring) { var a = 180, b = -180, c = 90, d = -90; ring.forEach(function(q) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); }); return [(c + d) / 2, (a + b) / 2]; }
+    var cA = ctr(res.a), cB = ctr(res.b);
+    var nf = { name: nameB, color: TAG_COLORS[fields.length % TAG_COLORS.length], lat: cB[0], lon: cB[1], crop: f.crop || null, plantingDate: f.plantingDate || null, maturitySelect: f.maturitySelect || null, hybrid: f.hybrid ? JSON.parse(JSON.stringify(f.hybrid)) : null, farm: f.farm || null, boundary: { type: 'Polygon', coordinates: [res.b] }, areaAcres: acB };
+    var oldBoundary = f.boundary, oldAcres = f.areaAcres, oldName = f.name, oldLat = f.lat, oldLon = f.lon;
+    f.name = nameA; f.lat = cA[0]; f.lon = cA[1]; f.boundary = { type: 'Polygon', coordinates: [res.a] }; f.areaAcres = acA;
+    setStatus('Splitting ' + oldName + '...', 'ok');
+    try {
+      var newId = await saveFieldToDB(nf);
+      if (currentUser && !guestMode && !newId) throw new Error('could not save the new piece');
+      nf.id = newId || undefined;
+      await saveFieldToDB(f);
+    } catch (e) {
+      console.log('split error:', e);
+      f.name = oldName; f.lat = oldLat; f.lon = oldLon; f.boundary = oldBoundary; f.areaAcres = oldAcres;
+      setStatus('Split failed (' + ((e && e.message) || 'save error') + '). Nothing was changed.', 'err'); return;
+    }
+    fields.push(nf);
+    window.bdStatsCache = {};
+    activeField = fields.indexOf(f);
+    renderTags(); drawFieldBoundaries(); bdUpdateButtons();
+    try { window.scheduleFieldNDVI(); } catch (e) {}
+    try { leafletMap.fitBounds(L.polygon(res.a.concat(res.b).map(function(c) { return [c[1], c[0]]; })).getBounds(), { maxZoom: 17, padding: [20, 20] }); } catch (e) {}
+    setStatus('Split done: ' + nameA + ' (' + (Math.round(acA * 10) / 10) + ' ac) and ' + nameB + ' (' + (Math.round(acB * 10) / 10) + ' ac). Rename or change the crop on either one.', 'ok');
   };
 
   function bdLoadScript(src, test) {
@@ -5851,7 +5942,7 @@ initAuth();
   d.insertBefore(bulkBtn, document.getElementById('fdPull')); d.appendChild(bulkIn);
   panel.style.display = 'none';
   var tools = document.getElementById('fdTools');
-  ['bdDrawBtn','bdCircleBtn','bdCircleCtl','bdImportBtn','bdUndoBtn','bdDoneBtn','bdCancelBtn','bdRemoveBtn','bdCmpBtn','bdOnlyBtn','bdTrendBtn'].forEach(function(id) { var e = document.getElementById(id); if (e) tools.appendChild(e); });
+  ['bdDrawBtn','bdCircleBtn','bdCircleCtl','bdImportBtn','bdUndoBtn','bdDoneBtn','bdCancelBtn','bdRemoveBtn','bdSplitBtn','bdCmpBtn','bdOnlyBtn','bdTrendBtn'].forEach(function(id) { var e = document.getElementById(id); if (e) tools.appendChild(e); });
   var wide = function() { return window.innerWidth >= 1000; };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
