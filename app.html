@@ -1221,7 +1221,7 @@ async function loadFieldsFromDB() {
     if (!hyb && localHybrids[r.id]) hyb = localHybrids[r.id];
     return { id:r.id, name:r.name, lat:r.lat, lon:r.lon, crop:r.crop,
       plantingDate:r.planting_date, maturitySelect:r.maturity_select,
-      color:r.color||'#00c8ff', hybrid:hyb, boundary:r.boundary||null, areaAcres:r.area_acres||null };
+      color:r.color||'#00c8ff', hybrid:hyb, boundary:r.boundary||null, areaAcres:r.area_acres||null, farm:r.farm||null };
   });
   harvestCleanup();
   renderTags();
@@ -1242,7 +1242,7 @@ async function saveFieldToDB(field) {
     crop:field.crop, planting_date:field.plantingDate||null,
     maturity_select:field.maturitySelect||null, color:field.color,
     hybrid_json: field.hybrid ? JSON.stringify(field.hybrid) : null,
-    boundary: field.boundary || null, area_acres: field.areaAcres || null };
+    boundary: field.boundary || null, area_acres: field.areaAcres || null, farm: field.farm || null };
   if (field.id) {
     var res = await supa.from('fields').update(row).eq('id', field.id);
     if (res.error) console.log('save error:', res.error.message);
@@ -2124,6 +2124,18 @@ var TAG_COLORS = ["#00c8ff","#00ffa3","#ffb300","#f87171","#c084fc","#fb923c","#
 // ─── FIELD TAGS ───────────────────────────────────────────────────────────────
 function saveFields() { /* now using Supabase */ }
 
+var curFarm = '';  // '' = all farms, '__none' = fields with no farm, otherwise a farm name
+try { curFarm = localStorage.getItem('agricast_cur_farm') || ''; } catch (e) {}
+function fieldInFarm(f) { if (!curFarm) return true; if (curFarm === '__none') return !f.farm; return f.farm === curFarm; }
+function getFarms() {
+  var m = {}, ex = []; try { ex = JSON.parse(localStorage.getItem('agricast_farms') || '[]'); } catch (e) {}
+  ex.forEach(function(n) { if (n) m[n] = 1; });
+  (fields || []).forEach(function(f) { if (f.farm) m[f.farm] = 1; });
+  return Object.keys(m).sort(function(a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; });
+}
+function addFarmName(n) { var ex = []; try { ex = JSON.parse(localStorage.getItem('agricast_farms') || '[]'); } catch (e) {} if (ex.indexOf(n) < 0) { ex.push(n); try { localStorage.setItem('agricast_farms', JSON.stringify(ex)); } catch (e) {} } }
+function newFieldFarm() { return (curFarm && curFarm !== '__none') ? curFarm : null; }
+
 function renderTags() {
   var fps = document.getElementById("fieldPinsSection");
   if (fps) fps.style.display = fields.length ? "block" : "none";
@@ -2135,10 +2147,12 @@ function renderTags() {
   }
   var html = "";
   fields.forEach(function(f, i) {
+    if (!fieldInFarm(f)) return;
     var isActive = (activeField === i);
     html += "<div class='field-tag" + (isActive ? " active-tag" : "") + "' onclick='loadField(" + i + ")'>"
       + "<div class='tag-dot' style='background:" + f.color + "'></div>"
       + "<span>" + f.name + "</span>"
+      + (!curFarm && f.farm ? "<span style='color:#3a6a94;font-size:9px;margin-left:4px;'>" + String(f.farm).replace(/</g,'&lt;') + "</span>" : "")
       + (f.crop ? "<span style='color:#7ab8d4;font-size:9px;margin-left:4px;'>[" + CROPS[f.crop].name + "]</span>" : "")
       + "<span class='tag-del' onclick='deleteField(event," + i + ")'>&#10005;</span>"
       + "</div>";
@@ -3960,7 +3974,7 @@ function ensureMap() {
         var it = items[i], idx = existing[it.name.toLowerCase()], f;
         var acres = Math.round(bdAreaAcres(it.ring.slice(0, -1)) * 100) / 100;
         if (idx !== undefined) { f = fields[idx]; }
-        else { f = { name: it.name, color: TAG_COLORS[fields.length % TAG_COLORS.length], lat: it.lat, lon: it.lon, crop: null, plantingDate: null, maturitySelect: null }; }
+        else { f = { name: it.name, color: TAG_COLORS[fields.length % TAG_COLORS.length], lat: it.lat, lon: it.lon, crop: null, plantingDate: null, maturitySelect: null, farm: newFieldFarm() }; }
         f.boundary = { type: 'Polygon', coordinates: [it.ring] }; f.areaAcres = acres;
         try { var id = await saveFieldToDB(f); if (idx === undefined) { f.id = id; fields.push(f); existing[it.name.toLowerCase()] = fields.length - 1; } } catch (e) { console.log('bulk save error:', e); }
         bounds.push(it.ring.map(function(c) { return [c[1], c[0]]; }));
@@ -4363,7 +4377,7 @@ async function confirmPin() {
   }
   var color = TAG_COLORS[fields.length % TAG_COLORS.length];
   var field = { name:name, color:color, lat:pendingPin.lat, lon:pendingPin.lon,
-    crop:selectedCrop,
+    crop:selectedCrop, farm:newFieldFarm(),
     plantingDate: document.getElementById("plantingDate").value || null,
     maturitySelect: document.getElementById("maturitySelect").value || null };
   pendingPin = null;
@@ -5842,10 +5856,10 @@ initAuth();
   function fmtAc(a) { return (Math.round(a * 10) / 10).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
   function updAcres() {
     var box = document.getElementById('fdAcres'); if (!box) return;
-    var fl = (typeof fields !== 'undefined' && fields) ? fields : [], b = fl.filter(function(f) { return f.boundary && f.boundary.coordinates; });
+    var allF = (typeof fields !== 'undefined' && fields) ? fields : [], fl = allF.filter(function(f) { return fieldInFarm(f); }), b = fl.filter(function(f) { return f.boundary && f.boundary.coordinates; });
     var tot = 0; b.forEach(function(f) { tot += acresOf(f); });
-    var h = '<span style="color:#7ab8d4;letter-spacing:1px;font-size:10px;">TOTAL ACRES IN BOUNDARIES</span><br><span style="color:#00ffa3;font-size:16px;font-weight:bold;">' + fmtAc(tot) + ' ac</span> <span style="color:#7ab8d4;">&middot; ' + b.length + ' of ' + fl.length + ' fields drawn</span>';
-    var act = (typeof activeField === 'number') ? fl[activeField] : null;
+    var h = '<span style="color:#7ab8d4;letter-spacing:1px;font-size:10px;">TOTAL ACRES IN BOUNDARIES' + (curFarm ? ' &middot; ' + (curFarm === '__none' ? 'NO FARM' : String(curFarm).replace(/</g, '&lt;').toUpperCase()) : '') + '</span><br><span style="color:#00ffa3;font-size:16px;font-weight:bold;">' + fmtAc(tot) + ' ac</span> <span style="color:#7ab8d4;">&middot; ' + b.length + ' of ' + fl.length + ' fields drawn</span>';
+    var act = (typeof activeField === 'number') ? allF[activeField] : null;
     if (act && act.boundary) h += '<br><span style="color:#fff;">' + act.name + '</span>: ' + fmtAc(acresOf(act)) + ' ac';
     var sel = window.bdCmpOn && window.bdCmpList ? window.bdCmpList() : [];
     if (sel.length > 1) { var s = 0; sel.forEach(function(f) { s += acresOf(f); }); h += '<br><span style="color:#ffb84d;">Compared (' + sel.length + '): ' + fmtAc(s) + ' ac</span>'; }
@@ -5873,6 +5887,53 @@ initAuth();
   new MutationObserver(updKeep).observe(list, { childList: true, subtree: true, attributes: true });
   setInterval(function() { var a = document.activeElement; if (!a || a.id !== 'fdKeepCb') updKeep(); }, 3000);
   updKeep();
+  // -- Farms: group fields by farm, filter the list, move a field between farms --
+  var farmBar = document.createElement('div'); farmBar.style.cssText = 'display:flex;gap:6px;margin-bottom:8px;';
+  var farmSel = document.createElement('select'); farmSel.id = 'fdFarmSel'; farmSel.title = 'Show one farm or all of them';
+  farmSel.style.cssText = 'flex:1;min-width:0;background:#0d1520;border:1px solid #2a5278;color:#e8f4ff;font:bold 11px monospace;padding:7px 6px;';
+  var farmNew = document.createElement('button'); farmNew.innerHTML = '+ FARM'; farmNew.title = 'Create a new farm';
+  farmNew.style.cssText = 'flex:0 0 auto;padding:7px 8px;font-size:10px;letter-spacing:1px;';
+  farmBar.appendChild(farmSel); farmBar.appendChild(farmNew);
+  d.insertBefore(farmBar, document.getElementById('fdPull'));
+  function opt(v, t) { var o = document.createElement('option'); o.value = v; o.textContent = t; return o; }
+  function fillFarms() {
+    var farms = getFarms(), hasNone = fields.some(function(f) { return !f.farm; });
+    farmSel.innerHTML = ''; farmSel.appendChild(opt('', 'ALL FARMS'));
+    farms.forEach(function(n) { farmSel.appendChild(opt(n, n)); });
+    if (farms.length && hasNone) farmSel.appendChild(opt('__none', '(NO FARM)'));
+    farmSel.value = curFarm;
+    if (farmSel.value !== curFarm) { curFarm = ''; farmSel.value = ''; }
+  }
+  function setFarm(v) { curFarm = v; try { localStorage.setItem('agricast_cur_farm', v); } catch (e) {} fillFarms(); renderTags(); updAcres(); }
+  farmSel.onchange = function() { setFarm(farmSel.value); };
+  function askFarm() { var n = window.prompt('Farm name?'); n = n ? n.trim().slice(0, 30) : ''; if (!n) return null; addFarmName(n); return n; }
+  farmNew.onclick = function() { var n = askFarm(); if (n) setFarm(n); };
+  new MutationObserver(fillFarms).observe(list, { childList: true });
+  var oneBox = document.createElement('div'); oneBox.id = 'fdFarmOne';
+  oneBox.style.cssText = 'display:none;margin-top:8px;border:1px solid #1e3a5f;background:#0d1520;padding:8px 10px;font-size:11px;color:#a9cde6;';
+  keepBox.parentNode.insertBefore(oneBox, keepBox.nextSibling);
+  function updOne() {
+    var f = (typeof activeField === 'number' && fields[activeField]) ? fields[activeField] : null;
+    var cur = document.getElementById('fdFarmOneSel');
+    if (cur && document.activeElement === cur) return;
+    if (!f) { oneBox.style.display = 'none'; return; }
+    oneBox.style.display = 'block'; oneBox.innerHTML = '<span style="color:#7ab8d4;letter-spacing:1px;font-size:10px;">FARM FOR ' + String(f.name).replace(/</g, '&lt;').toUpperCase() + '</span><br>';
+    var s = document.createElement('select'); s.id = 'fdFarmOneSel';
+    s.style.cssText = 'width:100%;margin-top:4px;background:#0d1520;border:1px solid #2a5278;color:#e8f4ff;font:11px monospace;padding:6px;';
+    s.appendChild(opt('', '(no farm)')); getFarms().forEach(function(n) { s.appendChild(opt(n, n)); }); s.appendChild(opt('__new__', '+ New farm...'));
+    s.value = f.farm || ''; if (s.value !== (f.farm || '')) s.value = '';
+    s.onchange = function() {
+      var v = s.value;
+      if (v === '__new__') { v = askFarm() || (f.farm || ''); }
+      f.farm = v || null;
+      try { saveFieldToDB(f); } catch (e) {}
+      fillFarms(); renderTags(); updAcres(); updOne();
+    };
+    oneBox.appendChild(s);
+  }
+  new MutationObserver(updOne).observe(list, { childList: true, subtree: true, attributes: true });
+  setInterval(updOne, 3000);
+  fillFarms(); updOne();
   setList(lsGet('fdList') === '1');
   setOpen(lsGet('fdOpen') === null ? wide() : lsGet('fdOpen') === '1');
 })();
