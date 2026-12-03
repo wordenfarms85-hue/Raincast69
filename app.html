@@ -1182,27 +1182,33 @@ async function signOut() {
 }
 
 // ─── DB FIELD OPERATIONS ──────────────────────────────────────────────────────
-// Season cleanup: once a crop is past its harvest cutoff, clear that crop's data (crop, planting date, maturity, hybrid).
-// Boundaries and names stay. Cutoff = first time this date comes around after the planting date.
-var HARVEST_CLEAR = { corn:[12,1], soybeans:[11,15], wheat:[8,1], cotton:[12,15], sorghum:[12,1], canola:[8,15], chilipepper:[11,15], drybeans:[10,31] };
+// Season cleanup: a field's crop (crop, planting date, maturity, hybrid) is cleared when it is outside that crop's growing-season window,
+// unless the field is marked KEEP CROP in the sidebar. Boundaries and names always stay.
+var SEASONS = { corn:{s:[4,15],e:[12,1]}, soybeans:{s:[5,1],e:[11,15]}, wheat:{s:[9,15],e:[8,1]}, cotton:{s:[4,15],e:[12,15]}, sorghum:{s:[5,15],e:[12,1]}, canola:{s:[4,15],e:[9,1]}, chilipepper:{s:[5,1],e:[11,15]}, drybeans:{s:[5,15],e:[10,31]} };
+function cropInSeason(key, d) {
+  var w = SEASONS[key]; if (!w) return true;
+  d = d || new Date();
+  var n = (d.getMonth() + 1) * 100 + d.getDate(), s = w.s[0] * 100 + w.s[1], e = w.e[0] * 100 + w.e[1];
+  return s <= e ? (n >= s && n <= e) : (n >= s || n <= e);
+}
+function seasonLabel(key) {
+  var w = SEASONS[key], M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return w ? M[w.s[0] - 1] + ' ' + w.s[1] + ' to ' + M[w.e[0] - 1] + ' ' + w.e[1] : '';
+}
+function cropKeepMap() { try { return JSON.parse(localStorage.getItem('agricast_crop_keep') || '{}'); } catch (e) { return {}; } }
 function harvestCleanup() {
-  var now = new Date(), cleared = [];
+  var cleared = [], keep = cropKeepMap();
   var localH = {}; try { localH = JSON.parse(localStorage.getItem('agricast_field_hybrids') || '{}'); } catch (e) {}
   fields.forEach(function(f) {
-    var rule = f.crop && HARVEST_CLEAR[f.crop];
-    if (!rule || !f.plantingDate) return;
-    var p = new Date(String(f.plantingDate).slice(0, 10) + 'T12:00:00');
-    if (isNaN(p)) return;
-    var cut = new Date(p.getFullYear(), rule[0] - 1, rule[1], 23, 59, 59);
-    if (cut <= p) cut = new Date(p.getFullYear() + 1, rule[0] - 1, rule[1], 23, 59, 59);
-    if (now <= cut) return;
+    if (!f.crop || !SEASONS[f.crop] || (f.id && keep[f.id])) return;
+    if (cropInSeason(f.crop)) return;
     cleared.push(f.name + ' (' + CROPS[f.crop].name.toLowerCase() + ')');
     f.crop = null; f.plantingDate = null; f.maturitySelect = null; f.hybrid = null;
     if (f.id && localH[f.id]) delete localH[f.id];
     try { saveFieldToDB(f); } catch (e) {}
   });
   try { localStorage.setItem('agricast_field_hybrids', JSON.stringify(localH)); } catch (e) {}
-  if (cleared.length) setTimeout(function() { setStatus('Harvest is over, so crop data was cleared for: ' + cleared.join(', ') + '. Pick a new crop when you plant.', 'ok'); }, 1500);
+  if (cleared.length) setTimeout(function() { setStatus('Out of season, so crop data was cleared for: ' + cleared.join(', ') + '. Pick a crop when you plant, or tick KEEP CROP in the sidebar to hold it.', 'ok'); }, 1500);
 }
 
 async function loadFieldsFromDB() {
@@ -5851,6 +5857,23 @@ initAuth();
   if (typeof dfb === 'function') window.drawFieldBoundaries = function() { var r = dfb.apply(this, arguments); updAcres(); return r; };
   setInterval(updAcres, 3000);
   updAcres();
+  var keepBox = document.createElement('div'); keepBox.id = 'fdKeep';
+  keepBox.style.cssText = 'display:none;margin-top:8px;border:1px solid #1e3a5f;background:#0d1520;padding:8px 10px;font-size:11px;line-height:1.5;color:#a9cde6;';
+  var acBox = document.getElementById('fdAcres'); if (acBox && acBox.parentNode) acBox.parentNode.insertBefore(keepBox, acBox.nextSibling);
+  function updKeep() {
+    var f = (typeof activeField === 'number' && fields[activeField]) ? fields[activeField] : null;
+    if (!f || !f.crop || !window.SEASONS || !SEASONS[f.crop] || !f.id) { keepBox.style.display = 'none'; return; }
+    var km = cropKeepMap(), on = !!km[f.id], inS = cropInSeason(f.crop);
+    keepBox.style.display = 'block';
+    keepBox.innerHTML = '<label style="cursor:pointer;color:#fff;"><input type="checkbox" id="fdKeepCb"' + (on ? ' checked' : '') + ' style="margin-right:6px;">KEEP CROP (' + CROPS[f.crop].name.toLowerCase() + ')</label><br>'
+      + '<span style="color:' + (inS || on ? '#7ab8d4' : '#ffb84d') + ';">Season ' + seasonLabel(f.crop) + '. '
+      + (on ? 'Held: it will not clear when out of season.' : (inS ? 'In season. Clears automatically when the season ends.' : 'Out of season: clears next time the app loads unless you tick Keep.')) + '</span>';
+    var cb = document.getElementById('fdKeepCb');
+    cb.onchange = function() { var m = cropKeepMap(); if (cb.checked) m[f.id] = true; else delete m[f.id]; try { localStorage.setItem('agricast_crop_keep', JSON.stringify(m)); } catch (e) {} updKeep(); };
+  }
+  new MutationObserver(updKeep).observe(list, { childList: true, subtree: true, attributes: true });
+  setInterval(function() { var a = document.activeElement; if (!a || a.id !== 'fdKeepCb') updKeep(); }, 3000);
+  updKeep();
   setList(lsGet('fdList') === '1');
   setOpen(lsGet('fdOpen') === null ? wide() : lsGet('fdOpen') === '1');
 })();
