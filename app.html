@@ -5624,5 +5624,64 @@ initAuth();
   });
 })();
 </script>
+<script>
+// -- Fields sidebar: MY FIELDS (pull-down) + field tools; map layer controls stay on the map --
+(function() {
+  var panel = document.getElementById('fieldTagsPanel'), list = document.getElementById('tagList');
+  if (!panel || !list || document.getElementById('fieldDrawer')) return;
+  var st = document.createElement('style');
+  st.textContent = '#fieldDrawer{position:fixed;top:0;left:0;bottom:0;width:290px;max-width:88vw;background:#0a121c;border-right:1px solid #2a5278;z-index:900;overflow-y:auto;padding:12px 12px 40px;transform:translateX(-102%);transition:transform .2s;box-sizing:border-box;font-family:monospace;}'
+    + '#fieldDrawer.open{transform:translateX(0);}'
+    + '#fieldDrawerTab{position:fixed;top:140px;left:0;z-index:899;background:#0d1520;border:1px solid #2a5278;border-left:none;color:#00c8ff;font:bold 11px monospace;letter-spacing:1px;padding:10px 8px;cursor:pointer;writing-mode:vertical-rl;transition:left .2s;}'
+    + '#fieldDrawerTab.shift{left:290px;}'
+    + '#fdPull{width:100%;text-align:left;background:#0d1520;border:1px solid #2a5278;color:#e8f4ff;font:bold 12px monospace;letter-spacing:1px;padding:9px 10px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;}'
+    + '#fdListWrap{display:none;border:1px solid #1e3a5f;border-top:none;padding:8px;max-height:55vh;overflow-y:auto;}'
+    + '#fdListWrap.open{display:block;}'
+    + '#fdListWrap .field-tag{margin:0 0 6px 0;}'
+    + '#fdTools{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;}'
+    + '#fdTools button{flex:0 0 auto;}'
+    + '.fdH{font-size:10px;letter-spacing:2px;color:#3a6a94;margin:14px 0 6px;}';
+  document.head.appendChild(st);
+  var d = document.createElement('div'); d.id = 'fieldDrawer';
+  d.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><span style="color:#00c8ff;font-weight:900;letter-spacing:2px;font-size:12px;">MY FIELDS</span><button id="fdClose" style="background:none;border:none;color:#7ab8d4;font-size:18px;cursor:pointer;">&#10005;</button></div>'
+    + '<button id="fdPull"><span id="fdPullLbl">FIELDS</span><span id="fdArrow">&#9662;</span></button><div id="fdListWrap"></div>'
+    + '<div class="fdH">FIELD TOOLS</div><div id="fdTools"></div>';
+  document.body.appendChild(d);
+  var tab = document.createElement('button'); tab.id = 'fieldDrawerTab'; tab.innerHTML = '&#9776; FIELDS'; document.body.appendChild(tab);
+  var wrap = document.getElementById('fdListWrap');
+  wrap.appendChild(list);
+  var addRow = panel.querySelector('.tag-add-row'); if (addRow) wrap.appendChild(addRow);
+  panel.style.display = 'none';
+  var tools = document.getElementById('fdTools');
+  ['bdDrawBtn','bdCircleBtn','bdCircleCtl','bdImportBtn','bdUndoBtn','bdDoneBtn','bdCancelBtn','bdRemoveBtn','bdCmpBtn','bdOnlyBtn','bdTrendBtn'].forEach(function(id) { var e = document.getElementById(id); if (e) tools.appendChild(e); });
+  var wide = function() { return window.innerWidth >= 1000; };
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function setOpen(on) {
+    d.classList.toggle('open', on); tab.classList.toggle('shift', on);
+    tab.innerHTML = on ? '&#9664; HIDE' : '&#9776; FIELDS';
+    document.body.style.transition = 'padding-left .2s';
+    document.body.style.paddingLeft = (on && wide()) ? '290px' : '';
+    lsSet('fdOpen', on ? '1' : '0');
+    setTimeout(function() { try { window.leafletMap && leafletMap.invalidateSize(); } catch (e) {} }, 250);
+  }
+  tab.onclick = function() { setOpen(!d.classList.contains('open')); };
+  document.getElementById('fdClose').onclick = function() { setOpen(false); };
+  function setList(on) { wrap.classList.toggle('open', on); document.getElementById('fdArrow').innerHTML = on ? '&#9652;' : '&#9662;'; lsSet('fdList', on ? '1' : '0'); }
+  document.getElementById('fdPull').onclick = function() { setList(!wrap.classList.contains('open')); };
+  function label() {
+    var a = list.querySelector('.active-tag span:nth-of-type(1)'), n = list.querySelectorAll('.field-tag').length;
+    document.getElementById('fdPullLbl').textContent = (a ? a.textContent : 'FIELDS') + (n ? '  (' + n + ')' : '');
+  }
+  new MutationObserver(label).observe(list, { childList: true, subtree: true, attributes: true });
+  label();
+  list.addEventListener('click', function(e) {
+    if (!wide() && !(window.bdCmpOn) && !e.target.closest('.tag-del')) setTimeout(function() { setOpen(false); }, 250);
+  });
+  window.addEventListener('resize', function() { document.body.style.paddingLeft = (d.classList.contains('open') && wide()) ? '290px' : ''; });
+  setList(lsGet('fdList') === '1');
+  setOpen(lsGet('fdOpen') === null ? wide() : lsGet('fdOpen') === '1');
+})();
+</script>
 </body>
 </html>
