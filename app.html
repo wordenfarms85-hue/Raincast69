@@ -6745,7 +6745,7 @@ initAuth();
       cur = { f: f, pts: pts };
       var rows = ''; for (var r = 2; r >= 0; r--) if (zc[r]) rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + COL[r] + ';margin-right:5px;"></span>' + NAMES[r] + ': ' + (zc[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (zs[r] / zc[r] >= 0 ? '+' : '') + (zs[r] / zc[r]).toFixed(2) + ' NDVI vs field avg</div>';
       var weak = spread < 0.04 ? '<div style="color:#fbbf24;margin-top:4px;">This field varies very little (typical spread ' + spread.toFixed(2) + ' NDVI). Zones may not mean much here.</div>' : '';
-      say('<b style="color:#fff;">' + f.name + ' ZONES (admin test)</b><br>Built from ' + sel.length + ' dates over the last year, ' + ppx.toFixed(0) + ' m pixels.' + note + rows + weak
+      say('<b style="color:#fff;">' + f.name + ' ZONES (admin test)</b><br>Built from ' + sel.length + ' dates over the last year, 10 m imagery.' + note + rows + weak
         + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently stronger or weaker, not why. Check them against what you know.</div>'
         + '<button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
       document.getElementById('zoneClose').onclick = clearAll;
