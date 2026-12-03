@@ -2233,6 +2233,9 @@ async function loadField(i) {
 
 async function deleteField(evt, i) {
   evt.stopPropagation();
+  if (!fields[i]) return;
+  var dn = fields[i].name + (fields[i].areaAcres ? ' (' + (Math.round(fields[i].areaAcres * 10) / 10) + ' ac)' : '');
+  if (!window.confirm('Delete field "' + dn + '"?\n\nThis removes the field, its boundary and its crop settings. It cannot be undone.')) return;
   var fid = fields[i].id;
   fields.splice(i, 1);
   if (activeField !== null && activeField >= fields.length) activeField = fields.length - 1;
