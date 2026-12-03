@@ -6197,6 +6197,7 @@ initAuth();
     menu.appendChild(h);
     menu.appendChild(item('✎ Rename', function() { renameFieldPrompt(i); }));
     if (f.boundary) menu.appendChild(item('✂ Split field', function() { try { loadField(i); } catch (e) {} startSplitDraw(); }, '#ffb000'));
+    menu.appendChild(item('\u{1F9EA} Soil tests', function() { if (window.soilModal) window.soilModal(i); }));
     menu.appendChild(item('\u{1F69C} Farm: ' + (f.farm || 'none') + ' \u25B8', function() { farmMenu(i, x, y); }));
     menu.appendChild(item('✕ Delete', function() { deleteField({ stopPropagation: function() {} }, i); }, '#f87171'));
     document.body.appendChild(menu);
@@ -6248,6 +6249,189 @@ initAuth();
   }, true);
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape') close(); });
   window.addEventListener('scroll', close, true);
+})();
+</script>
+<script>
+(function() {
+  if (window.soilInit) return; window.soilInit = true;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function say(msg, kind, hold) {
+    var el = document.getElementById('soilToast');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'soilToast';
+      el.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:5000;max-width:92vw;background:#0d1520;border:1px solid #00c8ff;color:#e8f4ff;font:12px/1.5 monospace;padding:10px 14px;box-shadow:0 4px 20px rgba(0,0,0,.6);white-space:pre-line;';
+      document.body.appendChild(el);
+    }
+    el.style.borderColor = kind === 'err' ? '#f87171' : (kind === 'ok' && !hold ? '#00ffa3' : '#00c8ff');
+    el.textContent = msg; el.style.display = 'block';
+    clearTimeout(window.soilToastT);
+    if (!hold) window.soilToastT = setTimeout(function() { el.style.display = 'none'; }, 14000);
+  }
+  function parseCSV(text) {
+    text = text.replace(/^\uFEFF/, '');
+    var first = text.split(/\r?\n/)[0] || '', delim = ',';
+    var c = (first.match(/,/g) || []).length, t = (first.match(/\t/g) || []).length, s = (first.match(/;/g) || []).length;
+    if (t > c && t >= s) delim = '\t'; else if (s > c) delim = ';';
+    var rows = [], row = [], cur = '', q = false;
+    function flush() { row.push(cur); cur = ''; if (row.some(function(x) { return x.trim() !== ''; })) rows.push(row); row = []; }
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cur); cur = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; flush(); }
+      else cur += ch;
+    }
+    flush();
+    return rows;
+  }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function parseDate(v) {
+    v = String(v || '').trim(); if (!v) return null;
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v), y, mo, d;
+    if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else if ((m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/.exec(v))) { mo = +m[1]; d = +m[2]; y = +m[3]; if (y < 100) y += 2000; }
+    else if (/^\d{5}$/.test(v)) { var dt = new Date(Date.UTC(1899, 11, 30) + (+v) * 86400000); y = dt.getUTCFullYear(); mo = dt.getUTCMonth() + 1; d = dt.getUTCDate(); }
+    else return null;
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1990 || y > 2100) return null;
+    return y + '-' + pad(mo) + '-' + pad(d);
+  }
+  var FIELD_KEYS = ['field', 'fieldname', 'fieldnm', 'name', 'fieldid', 'farmfield', 'fieldlabel'];
+  var DATE_KEYS = ['date', 'sampledate', 'datesampled', 'sampledon', 'collected', 'collectiondate', 'dateofsample', 'datecollected', 'samplingdate'];
+  var DEPTH_KEYS = ['depth', 'sampledepth', 'depthin', 'depthinches', 'depthcm', 'depthrange'];
+  var LAB_KEYS = ['lab', 'laboratory', 'labname'];
+  function findCol(hdrs, keys) { for (var k = 0; k < keys.length; k++) { for (var i = 0; i < hdrs.length; i++) if (norm(hdrs[i]) === keys[k]) return i; } return -1; }
+  var ORDER = ['ph', 'bufferph', 'om', 'organicmatter', 'p', 'phosphorus', 'bray', 'olsen', 'k', 'potassium', 'n', 'nitrate', 'no3n', 'no3', 'ammonium', 's', 'sulfur', 'zn', 'zinc', 'fe', 'mn', 'cu', 'b', 'boron', 'ca', 'calcium', 'mg', 'magnesium', 'na', 'sodium', 'cec', 'ec', 'salts', 'solublesalts'];
+  function colRank(h) { var b = norm(String(h).split(/[\s(\[]/)[0]); var i = ORDER.indexOf(b); return i < 0 ? 1000 : i; }
+
+  window.soilUpload = async function(inp) {
+    var file = inp.files && inp.files[0]; inp.value = ''; if (!file) return;
+    try {
+      if (guestMode || !currentUser) { say('Sign in to upload soil tests.', 'err'); return; }
+      try { await checkSubscription(0); } catch (e) {}
+      if (!isPro) { say('Soil test upload is part of Agricast Pro.', 'err'); try { document.getElementById('upgradeBar').scrollIntoView({ behavior: 'smooth' }); } catch (e) {} return; }
+      if (file.size > 5 * 1024 * 1024) { say('That file is over 5 MB. Split it into smaller CSV files.', 'err'); return; }
+      say('Reading ' + file.name + '...', '', true);
+      var rows = parseCSV(await file.text());
+      if (rows.length < 2) { say('No data rows found. The first row needs column headers, then one row per soil sample.', 'err'); return; }
+      var hdrs = rows[0].map(function(h) { return h.trim(); });
+      var cF = findCol(hdrs, FIELD_KEYS), cD = findCol(hdrs, DATE_KEYS), cDp = findCol(hdrs, DEPTH_KEYS), cL = findCol(hdrs, LAB_KEYS);
+      if (cF < 0) { say('Could not find a Field column. Name one column "Field" with each field\u2019s name exactly as it appears in Agricast. Use the template to see the layout.', 'err'); return; }
+      if (rows.length - 1 > 5000) { say('That file has ' + (rows.length - 1) + ' rows. Split it into files of 5,000 or fewer.', 'err'); return; }
+      var byName = {};
+      fields.forEach(function(f) { if (f.id) { var k = norm(f.name); if (k && !byName[k]) byName[k] = f; } });
+      var items = [], unmatched = {}, nUn = 0, badDates = 0;
+      for (var r = 1; r < rows.length; r++) {
+        var row = rows[r], nm = (row[cF] || '').trim(); if (!nm) continue;
+        var f = byName[norm(nm)];
+        if (!f) { unmatched[nm] = 1; nUn++; continue; }
+        var vals = {};
+        hdrs.forEach(function(h, ci) {
+          if (!h || ci === cF || ci === cD || ci === cDp || ci === cL) return;
+          var v = (row[ci] || '').trim(); if (v === '') return;
+          vals[h] = /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
+        });
+        if (!Object.keys(vals).length) continue;
+        var dt = cD >= 0 ? parseDate(row[cD]) : null; if (cD >= 0 && (row[cD] || '').trim() && !dt) badDates++;
+        items.push({ field: f, sample_date: dt, depth: cDp >= 0 ? (row[cDp] || '').trim() || null : null, lab: cL >= 0 ? (row[cL] || '').trim() || null : null, values_json: vals });
+      }
+      if (!items.length) { var un0 = Object.keys(unmatched); say('No rows matched a field. Field names in the file must match your Agricast field names (capitals and spacing don\u2019t matter).' + (un0.length ? '\nNot matched: ' + un0.slice(0, 8).join(', ') + (un0.length > 8 ? ', ...' : '') : ''), 'err', true); return; }
+      var ids = {}; items.forEach(function(it) { ids[it.field.id] = 1; }); var idList = Object.keys(ids), have = {};
+      for (var c0 = 0; c0 < idList.length; c0 += 50) {
+        var ex = await supa.from('soil_tests').select('field_id,sample_date,depth').in('field_id', idList.slice(c0, c0 + 50));
+        if (ex.error) throw new Error(ex.error.message);
+        (ex.data || []).forEach(function(e) { have[e.field_id + '|' + (e.sample_date || '') + '|' + (e.depth || '')] = 1; });
+      }
+      var fresh = [], dup = 0, seenNew = {};
+      items.forEach(function(it) { var k = it.field.id + '|' + (it.sample_date || '') + '|' + (it.depth || ''); if (have[k] || seenNew[k]) { dup++; return; } seenNew[k] = 1; fresh.push(it); });
+      var fNames = {}; fresh.forEach(function(it) { fNames[it.field.id] = 1; });
+      var un = Object.keys(unmatched);
+      var msg = 'Upload ' + fresh.length + ' soil test rows to ' + Object.keys(fNames).length + ' fields from ' + file.name + '?'
+        + (dup ? '\n\n' + dup + ' rows already uploaded (same field, date and depth) will be skipped.' : '')
+        + (nUn ? '\n\n' + nUn + ' rows have field names that don\u2019t match any field and will be skipped:\n' + un.slice(0, 8).join(', ') + (un.length > 8 ? ', ...' : '') : '')
+        + (badDates ? '\n\n' + badDates + ' rows have a date I couldn\u2019t read; they\u2019ll upload with no date.' : '');
+      if (!fresh.length) { say('Nothing new to upload. All ' + dup + ' matching rows are already saved.', 'ok'); return; }
+      if (!window.confirm(msg)) { say('Soil test upload cancelled.', ''); return; }
+      var done = 0, failed = 0, lastErr = '';
+      for (var s0 = 0; s0 < fresh.length; s0 += 100) {
+        var chunk = fresh.slice(s0, s0 + 100);
+        say('Saving soil tests... ' + Math.min(s0 + 100, fresh.length) + ' of ' + fresh.length, '', true);
+        var res = await supa.from('soil_tests').insert(chunk.map(function(it) { return { user_id: currentUser.id, field_id: it.field.id, sample_date: it.sample_date, depth: it.depth, lab: it.lab, values_json: it.values_json }; }));
+        if (res.error) { failed += chunk.length; lastErr = res.error.message; console.log('soil insert error:', res.error); } else done += chunk.length;
+      }
+      if (failed) say('Saved ' + done + ' of ' + fresh.length + ' rows. ' + failed + ' failed (' + lastErr + '). Upload the file again; rows already saved are skipped.', 'err', true);
+      else say('Done. Saved ' + done + ' soil test rows to ' + Object.keys(fNames).length + ' fields.' + (nUn ? '\n' + nUn + ' rows skipped (field name not found).' : ''), 'ok');
+      if (document.getElementById('soilModal') && window.__soilIdx != null) window.soilModal(window.__soilIdx);
+    } catch (e) {
+      console.log('soil upload error:', e);
+      say('Could not read that file (' + ((e && e.message) || 'unknown error') + '). Use a CSV with a header row.', 'err', true);
+    }
+  };
+
+  var fileIn = document.createElement('input'); fileIn.type = 'file'; fileIn.accept = '.csv,.txt,.tsv'; fileIn.style.display = 'none';
+  fileIn.onchange = function() { window.soilUpload(fileIn); };
+  document.body.appendChild(fileIn);
+
+  window.soilTemplate = function() {
+    var csv = 'Field,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC\r\nNorth 80,10/14/2026,0-6,Ward Labs,6.8,2.4,22,310,14,9,1.1,18.5\r\nNorth 80,10/14/2026,6-24,Ward Labs,7.0,1.6,9,240,22,12,0.7,16.2\r\n';
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'agricast-soil-test-template.csv';
+    document.body.appendChild(a); a.click(); setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  };
+
+  function closeModal() { var m = document.getElementById('soilModal'); if (m) m.remove(); window.__soilIdx = null; }
+  window.soilModal = async function(i) {
+    closeModal(); window.__soilIdx = (typeof i === 'number') ? i : null;
+    var f = (typeof i === 'number') ? fields[i] : null;
+    var ov = document.createElement('div'); ov.id = 'soilModal';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:4500;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:12px;';
+    ov.onclick = function(e) { if (e.target === ov) closeModal(); };
+    var bx = document.createElement('div');
+    bx.style.cssText = 'background:#0d1520;border:1px solid #2a5278;color:#e8f4ff;font:12px/1.5 monospace;max-width:96vw;width:760px;max-height:88vh;overflow:auto;padding:14px;';
+    ov.appendChild(bx); document.body.appendChild(ov);
+    var btn = 'background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:6px 10px;cursor:pointer;letter-spacing:1px;margin:0 6px 6px 0;';
+    var head = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><b style="letter-spacing:1px;color:#00c8ff;">&#129514; SOIL TESTS' + (f ? ' \u00b7 ' + esc(f.name) : '') + '</b><span id="soilX" style="cursor:pointer;color:#7ab8d4;padding:4px 8px;">&#10005;</span></div>';
+    var bar = '<div><button id="soilUp" style="' + btn + 'color:#00ffa3;">&#11014; UPLOAD CSV (MANY FIELDS)</button><button id="soilTpl" style="' + btn + '">TEMPLATE</button>' + (f ? '<button id="soilDel" style="' + btn + 'color:#f87171;">DELETE THIS FIELD\u2019S TESTS</button>' : '') + '</div>';
+    var note = '<div style="color:#3a6a94;font-size:10px;margin:2px 0 10px;">Upload a lab CSV with a Field column (matching your Agricast field names), plus Date, Depth and any test columns (pH, OM, P, K...). One file can cover many fields.</div>';
+    function wire() {
+      bx.querySelector('#soilX').onclick = closeModal;
+      bx.querySelector('#soilUp').onclick = function() { fileIn.click(); };
+      bx.querySelector('#soilTpl').onclick = window.soilTemplate;
+      var d = bx.querySelector('#soilDel');
+      if (d) d.onclick = async function() {
+        if (!window.confirm('Delete ALL soil tests saved for ' + f.name + '? This can\u2019t be undone.')) return;
+        var r = await supa.from('soil_tests').delete().eq('field_id', f.id);
+        if (r.error) { say('Could not delete (' + r.error.message + ').', 'err'); return; }
+        say('Deleted soil tests for ' + f.name + '.', 'ok'); window.soilModal(i);
+      };
+    }
+    if (!f) { bx.innerHTML = head + bar + note + '<div style="color:#7ab8d4;">To see a field\u2019s tests, right-click the field (or press and hold on a phone) and choose Soil tests.</div>'; wire(); return; }
+    if (!f.id) { bx.innerHTML = head + '<div>Save this field first (sign in) to attach soil tests.</div>'; wire(); return; }
+    bx.innerHTML = head + bar + note + '<div style="color:#7ab8d4;">Loading...</div>'; wire();
+    var q = await supa.from('soil_tests').select('sample_date,depth,lab,values_json').eq('field_id', f.id).order('sample_date', { ascending: false, nullsFirst: false }).limit(500);
+    if (!document.getElementById('soilModal')) return;
+    if (q.error) { bx.innerHTML = head + bar + '<div style="color:#f87171;">Could not load tests (' + esc(q.error.message) + ').</div>'; wire(); return; }
+    var data = q.data || [];
+    if (!data.length) { bx.innerHTML = head + bar + note + '<div style="color:#7ab8d4;">No soil tests saved for this field yet.</div>'; wire(); return; }
+    var cols = [], seen = {}; data.forEach(function(t) { Object.keys(t.values_json || {}).forEach(function(k) { if (!seen[k]) { seen[k] = 1; cols.push(k); } }); });
+    cols.sort(function(a, b) { return colRank(a) - colRank(b); });
+    var th = 'padding:5px 8px;text-align:left;border-bottom:1px solid #2a5278;color:#7ab8d4;white-space:nowrap;', td = 'padding:5px 8px;border-bottom:1px solid #1a3550;white-space:nowrap;';
+    var h = '<tr><th style="' + th + '">Date</th><th style="' + th + '">Depth</th>' + cols.map(function(c) { return '<th style="' + th + '">' + esc(c) + '</th>'; }).join('') + '</tr>';
+    var b = data.map(function(t) { var v = t.values_json || {}; return '<tr><td style="' + td + '">' + esc(t.sample_date || '') + '</td><td style="' + td + '">' + esc(t.depth || '') + '</td>' + cols.map(function(c) { return '<td style="' + td + '">' + esc(v[c] == null ? '' : v[c]) + '</td>'; }).join('') + '</tr>'; }).join('');
+    bx.innerHTML = head + bar + '<div style="color:#3a6a94;font-size:10px;margin:2px 0 8px;">' + data.length + ' samples, newest first.</div><div style="overflow:auto;"><table style="border-collapse:collapse;font:12px monospace;">' + h + b + '</table></div>';
+    wire();
+  };
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeModal(); });
+
+  function addBtn() {
+    var b = document.getElementById('fdBulkBtn'); if (!b) return false;
+    if (document.getElementById('fdSoilBtn')) return true;
+    var s = document.createElement('button'); s.id = 'fdSoilBtn'; s.innerHTML = '&#129514; SOIL TESTS'; s.title = 'Upload lab soil tests (CSV, many fields at once) and view them per field';
+    s.style.cssText = b.style.cssText;
+    s.onclick = function() { window.soilModal(typeof activeField === 'number' && activeField >= 0 && fields[activeField] ? activeField : null); };
+    b.parentNode.insertBefore(s, b.nextSibling); return true;
+  }
+  if (!addBtn()) { var n = 0, tm = setInterval(function() { if (addBtn() || ++n > 20) clearInterval(tm); }, 500); }
 })();
 </script>
 </body>
