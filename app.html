@@ -6434,5 +6434,111 @@ initAuth();
   if (!addBtn()) { var n = 0, tm = setInterval(function() { if (addBtn() || ++n > 20) clearInterval(tm); }, 500); }
 })();
 </script>
+<script>
+(function() {
+  if (window.soilMapInit) return; window.soilMapInit = true;
+  var on = false, metric = '', labels = {}, byField = {}, legend = null, hasAny = false;
+  var ORDER = ['ph', 'bufferph', 'om', 'organicmatter', 'p', 'phosphorus', 'bray', 'olsen', 'k', 'potassium', 'n', 'nitrate', 'no3n', 'no3', 'ammonium', 's', 'sulfur', 'zn', 'zinc', 'fe', 'mn', 'cu', 'b', 'boron', 'ca', 'calcium', 'mg', 'magnesium', 'na', 'sodium', 'cec', 'ec', 'salts', 'solublesalts'];
+  var STOPS = [[68, 1, 84], [59, 82, 139], [33, 144, 141], [93, 200, 99], [253, 231, 37]];
+  function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function base(h) { return norm(String(h).split(/[\s(\[]/)[0]); }
+  function rank(k) { var i = ORDER.indexOf(k); return i < 0 ? 1000 : i; }
+  function depthNum(d) { var m = /-?\d+(\.\d+)?/.exec(d || ''); return m ? parseFloat(m[0]) : 1e9; }
+  function colorAt(t) {
+    t = Math.max(0, Math.min(1, t)); var p = t * (STOPS.length - 1), i = Math.min(STOPS.length - 2, Math.floor(p)), f = p - i, a = STOPS[i], b = STOPS[i + 1];
+    return 'rgb(' + [0, 1, 2].map(function(k) { return Math.round(a[k] + (b[k] - a[k]) * f); }).join(',') + ')';
+  }
+  function fmt(v) { return Math.abs(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 100) / 100); }
+  async function load() {
+    if (!currentUser || guestMode) { setStatus('Sign in to see soil tests on the map.', ''); return false; }
+    var rows = [], from = 0;
+    for (;;) {
+      var q = await supa.from('soil_tests').select('id,field_id,sample_date,depth,values_json').order('id').range(from, from + 999);
+      if (q.error) { setStatus('Could not load soil tests (' + q.error.message + ').', 'err'); return false; }
+      rows = rows.concat(q.data || []);
+      if (!q.data || q.data.length < 1000 || rows.length >= 10000) break; from += 1000;
+    }
+    byField = {}; labels = {}; hasAny = rows.length > 0;
+    rows.forEach(function(r) {
+      (byField[r.field_id] = byField[r.field_id] || []).push(r);
+      Object.keys(r.values_json || {}).forEach(function(h) { if (typeof r.values_json[h] === 'number') { var k = base(h); if (k && !labels[k]) labels[k] = String(h).split(/[\s(\[]/)[0] || h; } });
+    });
+    var sel = document.getElementById('soilMetricSel');
+    if (sel) {
+      var keys = Object.keys(labels).sort(function(a, b) { return rank(a) - rank(b) || (a < b ? -1 : 1); });
+      sel.innerHTML = keys.map(function(k) { return '<option value="' + k + '">' + labels[k].replace(/[<>&"]/g, '') + '</option>'; }).join('');
+      if (!labels[metric]) metric = keys[0] || '';
+      sel.value = metric;
+    }
+    return true;
+  }
+  function valueFor(fid, mk) {
+    var best = null;
+    (byField[fid] || []).forEach(function(r) {
+      var v = r.values_json || {}, val = null;
+      Object.keys(v).forEach(function(h) { if (base(h) === mk && typeof v[h] === 'number') val = v[h]; });
+      if (val == null) return;
+      var c = { val: val, date: r.sample_date || '', depth: r.depth || '', dn: depthNum(r.depth) };
+      if (!best || c.date > best.date || (c.date === best.date && c.dn < best.dn)) best = c;
+    });
+    return best;
+  }
+  function hideLegend() { if (legend) legend.style.display = 'none'; }
+  function style() {
+    if (!on || !metric || !window.bdGroup || !window.leafletMap) { hideLegend(); return; }
+    var fl = fields.filter(function(f) { return f.boundary && f.boundary.coordinates; }), layers = window.bdGroup.getLayers();
+    if (layers.length !== fl.length) return;
+    var vals = fl.map(function(f) { return f.id ? valueFor(f.id, metric) : null; });
+    var mn = Infinity, mx = -Infinity; vals.forEach(function(v) { if (v) { mn = Math.min(mn, v.val); mx = Math.max(mx, v.val); } });
+    var lab = labels[metric] || metric;
+    fl.forEach(function(f, i) {
+      var poly = layers[i], v = vals[i];
+      if (v) {
+        var t = mx > mn ? (v.val - mn) / (mx - mn) : 0.5;
+        poly.setStyle({ fillColor: colorAt(t), fillOpacity: 0.62 });
+        if (poly.setTooltipContent) poly.setTooltipContent(f.name + (f.areaAcres ? ' · ' + Math.round(f.areaAcres * 10) / 10 + ' ac' : '') + '<br>' + lab + ' ' + fmt(v.val) + (v.date || v.depth ? ' (' + [v.date, v.depth].filter(Boolean).join(', ') + ')' : ''));
+      } else {
+        poly.setStyle({ fillColor: '#555', fillOpacity: 0.12 });
+        if (poly.setTooltipContent) poly.setTooltipContent(f.name + '<br>no ' + lab + ' test');
+      }
+    });
+    if (!legend) {
+      legend = document.createElement('div');
+      legend.style.cssText = 'position:absolute;left:10px;bottom:30px;z-index:1000;background:rgba(13,21,32,.92);border:1px solid #2a5278;color:#e8f4ff;font:11px/1.4 monospace;padding:7px 10px;pointer-events:none;';
+      window.leafletMap.getContainer().appendChild(legend);
+    }
+    var grad = 'linear-gradient(to right,' + [0, .25, .5, .75, 1].map(colorAt).join(',') + ')';
+    legend.innerHTML = '<div style="color:#7ab8d4;letter-spacing:1px;">SOIL · ' + lab.replace(/[<>&"]/g, '') + '</div><div style="width:150px;height:10px;margin:4px 0 2px;background:' + grad + ';"></div><div style="display:flex;justify-content:space-between;width:150px;"><span>' + (isFinite(mn) ? fmt(mn) : '-') + '</span><span>' + (isFinite(mx) ? fmt(mx) : '-') + '</span></div><div style="color:#3a6a94;font-size:10px;">latest test per field</div>';
+    legend.style.display = 'block';
+  }
+  var _d = window.drawFieldBoundaries;
+  if (typeof _d === 'function') window.drawFieldBoundaries = function() { var r = _d.apply(this, arguments); try { style(); } catch (e) { console.log('soil map style error:', e); } return r; };
+  async function refresh() { if (on) { await load(); try { window.drawFieldBoundaries(); } catch (e) {} } }
+  ['soilUpload', 'soilModal'].forEach(function(n) { var o = window[n]; if (typeof o === 'function') window[n] = async function() { var r = await o.apply(this, arguments); refresh(); return r; }; });
+  window.toggleSoilMap = async function() {
+    var b = document.getElementById('soilMapBtn');
+    if (!on) {
+      if (!(await load())) return;
+      if (!hasAny || !Object.keys(labels).length) { setStatus('No soil tests yet. Use SOIL TESTS in the sidebar to upload a lab CSV first.', ''); return; }
+      on = true;
+    } else { on = false; }
+    var sel = document.getElementById('soilMetricSel'); if (sel) sel.style.display = on ? 'inline-block' : 'none';
+    if (b) { b.innerHTML = '&#129514; SOIL MAP ' + (on ? 'ON' : 'OFF'); b.style.color = on ? '#00ffa3' : '#7ab8d4'; b.style.borderColor = on ? '#00ffa3' : '#2a5278'; }
+    if (!on) hideLegend();
+    try { window.drawFieldBoundaries(); } catch (e) {}
+  };
+  function add() {
+    var t = document.getElementById('bdTrendBtn'); if (!t) return false;
+    if (document.getElementById('soilMapBtn')) return true;
+    var b = document.createElement('button'); b.id = 'soilMapBtn'; b.innerHTML = '&#129514; SOIL MAP OFF'; b.title = 'Color each field by its latest soil test value (pH, OM, P, K...)';
+    b.style.cssText = 'background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;';
+    b.onclick = window.toggleSoilMap;
+    var s = document.createElement('select'); s.id = 'soilMetricSel'; s.style.cssText = 'display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 6px;';
+    s.onchange = function() { metric = s.value; try { window.drawFieldBoundaries(); } catch (e) {} };
+    t.parentNode.insertBefore(b, t.nextSibling); b.parentNode.insertBefore(s, b.nextSibling); return true;
+  }
+  if (!add()) { var n = 0, tm = setInterval(function() { if (add() || ++n > 20) clearInterval(tm); }, 500); }
+})();
+</script>
 </body>
 </html>
