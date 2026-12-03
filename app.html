@@ -3728,6 +3728,7 @@ function ensureMap() {
       var poly = L.polygon(ring, { color: f.color || '#00c8ff', weight: act ? 3 : 2, fillOpacity: act ? 0.12 : 0.06, interactive: true });
       poly.bindTooltip(f.name + (f.areaAcres ? ' · ' + Math.round(f.areaAcres * 10) / 10 + ' ac' : ''), { sticky: true });
       poly.on('click', function(ev) { if (window.bdDrawing) { addBoundaryPoint(ev.latlng); L.DomEvent.stopPropagation(ev); } else { L.DomEvent.stopPropagation(ev); loadField(i); } });
+      poly.on('contextmenu', function(ev) { L.DomEvent.preventDefault(ev); if (window.bdDrawing || !window.fieldCtxOpen) return; window.fieldCtxOpen(i, ev.originalEvent.clientX, ev.originalEvent.clientY); });
       poly.addTo(g);
     });
     g.addTo(leafletMap);
@@ -6162,6 +6163,66 @@ initAuth();
     if (!window.leafletMap) return; clearInterval(wire);
     leafletMap.on('dragstart', function() { if (wid !== null && follow) { follow = false; render(); } });
   }, 800);
+})();
+</script>
+<script>
+(function() {
+  if (window.fieldCtxInit) return; window.fieldCtxInit = true;
+  var menu = null, lpTimer = null, suppressUntil = 0;
+  function close() { if (menu) { menu.remove(); menu = null; } }
+  function item(label, fn, color) {
+    var d = document.createElement('div'); d.textContent = label;
+    d.style.cssText = 'padding:11px 16px;cursor:pointer;color:' + (color || '#e8f4ff') + ';letter-spacing:1px;border-top:1px solid #1a3550;';
+    d.onclick = function(e) { e.stopPropagation(); close(); fn(); };
+    return d;
+  }
+  window.renameFieldPrompt = async function(i) {
+    var f = fields[i]; if (!f) return;
+    var n = window.prompt('Rename field:', f.name);
+    if (n === null) return;
+    n = n.replace(/[<>]/g, '').trim().slice(0, 30);
+    if (!n) { setStatus('Field name can’t be empty.', 'err'); return; }
+    if (n === f.name) return;
+    var old = f.name; f.name = n;
+    try { await saveFieldToDB(f); } catch (e) { f.name = old; setStatus('Rename failed. Nothing was changed.', 'err'); return; }
+    renderTags(); try { drawFieldBoundaries(); } catch (e) {}
+    setStatus('Renamed ' + old + ' to ' + n + '.', 'ok');
+  };
+  window.fieldCtxOpen = function(i, x, y) {
+    var f = fields[i]; if (!f) return; close();
+    menu = document.createElement('div');
+    menu.style.cssText = 'position:fixed;z-index:4000;min-width:170px;background:#0d1520;border:1px solid #2a5278;color:#e8f4ff;font:12px monospace;box-shadow:0 6px 24px rgba(0,0,0,.7);';
+    var h = document.createElement('div'); h.textContent = f.name + (f.areaAcres ? ' · ' + Math.round(f.areaAcres * 10) / 10 + ' ac' : '');
+    h.style.cssText = 'padding:8px 16px;color:#7ab8d4;font-size:10px;letter-spacing:1px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    menu.appendChild(h);
+    menu.appendChild(item('✎ Rename', function() { renameFieldPrompt(i); }));
+    if (f.boundary) menu.appendChild(item('✂ Split field', function() { try { loadField(i); } catch (e) {} startSplitDraw(); }, '#ffb000'));
+    menu.appendChild(item('✕ Delete', function() { deleteField({ stopPropagation: function() {} }, i); }, '#f87171'));
+    document.body.appendChild(menu);
+    var w = menu.offsetWidth, hh = menu.offsetHeight;
+    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + 'px';
+    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - hh - 4)) + 'px';
+  };
+  function idxOf(el) {
+    var t = el.closest && el.closest('.field-tag'); if (!t) return -1;
+    var m = /loadField\((\d+)\)/.exec(t.getAttribute('onclick') || ''); return m ? parseInt(m[1], 10) : -1;
+  }
+  document.addEventListener('contextmenu', function(e) {
+    var i = idxOf(e.target); if (i < 0) return;
+    e.preventDefault(); fieldCtxOpen(i, e.clientX, e.clientY);
+  });
+  document.addEventListener('touchstart', function(e) {
+    var i = idxOf(e.target); if (i < 0) return; var t = e.touches[0];
+    clearTimeout(lpTimer);
+    lpTimer = setTimeout(function() { suppressUntil = Date.now() + 900; fieldCtxOpen(i, t.clientX, t.clientY); }, 550);
+  }, { passive: true });
+  ['touchend', 'touchmove', 'touchcancel'].forEach(function(ev) { document.addEventListener(ev, function() { clearTimeout(lpTimer); }, { passive: true }); });
+  document.addEventListener('click', function(e) {
+    if (Date.now() < suppressUntil) { e.stopPropagation(); e.preventDefault(); return; }
+    if (menu && !menu.contains(e.target)) close();
+  }, true);
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape') close(); });
+  window.addEventListener('scroll', close, true);
 })();
 </script>
 </body>
