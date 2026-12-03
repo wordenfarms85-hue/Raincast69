@@ -4193,6 +4193,14 @@ function ensureMap() {
   leafletMap.on("click", function(e) {
     if (window.bdDrawing) { addBoundaryPoint(e.latlng); return; }
     // map taps no longer drop pins: use + ADD FIELD in the sidebar
+    // tapping empty map deselects the active field (compare mode uses its own toggling)
+    if (!window.bdCmpOn && typeof activeField === 'number' && fields[activeField]) {
+      activeField = null;
+      renderTags();
+      if (window.drawFieldBoundaries) drawFieldBoundaries();
+      if (window.bdUpdateButtons) bdUpdateButtons();
+      if (window.scheduleFieldNDVI) window.scheduleFieldNDVI();
+    }
   });
 }
 
