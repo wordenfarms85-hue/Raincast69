@@ -6578,5 +6578,32 @@ initAuth();
   if (!add()) { var n = 0, tm = setInterval(function() { if (add() || ++n > 20) clearInterval(tm); }, 500); }
 })();
 </script>
+<style id="adminCss">.admin-only{display:none!important}body.is-admin .admin-only{display:revert!important}#adminBadge{position:fixed;left:8px;bottom:8px;z-index:99999;background:#b45309;color:#fff;font:700 10px/1 system-ui,sans-serif;letter-spacing:.08em;padding:5px 8px;border-radius:4px;opacity:.85;pointer-events:none}</style>
+<script id="adminScript">
+(function(){
+  window.isAdmin = false;
+  var checkedFor = null;
+  function setAdmin(on){
+    window.isAdmin = !!on;
+    document.body.classList.toggle('is-admin', !!on);
+    var b = document.getElementById('adminBadge');
+    if (on && !b){ b = document.createElement('div'); b.id = 'adminBadge'; b.textContent = 'ADMIN'; document.body.appendChild(b); }
+    if (!on && b) b.remove();
+    try { window.dispatchEvent(new CustomEvent('agricast-admin', {detail:{admin:!!on}})); } catch(e){}
+  }
+  async function check(){
+    try {
+      var uid = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.id : null;
+      if (uid === checkedFor) return;
+      checkedFor = uid;
+      if (!uid){ setAdmin(false); return; }
+      var r = await supa.from('admins').select('user_id').eq('user_id', uid).maybeSingle();
+      setAdmin(!!(r && r.data));
+    } catch(e){ setAdmin(false); }
+  }
+  setInterval(check, 1500);
+  setTimeout(check, 500);
+})();
+</script>
 </body>
 </html>
