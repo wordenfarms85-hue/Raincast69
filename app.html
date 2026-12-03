@@ -5881,5 +5881,115 @@ initAuth();
   setOpen(lsGet('fdOpen') === null ? wide() : lsGet('fdOpen') === '1');
 })();
 </script>
+<script>
+// -- LIVE GPS: moving "you are here" dot, heading arrow, and which-field readout --
+(function() {
+  var anchor = document.getElementById('alertBtn'), mapEl = document.getElementById('map');
+  if (!anchor || !mapEl || document.getElementById('gpsLiveBtn')) return;
+  var st = document.createElement('style');
+  st.textContent = '.gpsDot{position:relative;width:18px;height:18px;margin:-9px 0 0 -9px;}'
+    + '.gpsDot i{position:absolute;left:0;top:0;width:18px;height:18px;border-radius:50%;background:#1a8cff;border:3px solid #fff;box-shadow:0 0 0 2px rgba(26,140,255,.35),0 0 10px rgba(26,140,255,.9);box-sizing:border-box;}'
+    + '.gpsDot b{position:absolute;left:3px;top:-17px;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:16px solid #1a8cff;transform-origin:6px 26px;display:none;filter:drop-shadow(0 0 2px #fff);}';
+  document.head.appendChild(st);
+  var btn = document.createElement('button'); btn.id = 'gpsLiveBtn';
+  btn.title = 'Show a live dot for where you are, with heading and the field you are in';
+  btn.style.cssText = 'background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 10px;cursor:pointer;letter-spacing:1px;';
+  btn.innerHTML = '&#128225; LIVE GPS OFF';
+  anchor.parentNode.insertBefore(btn, anchor);
+  var strip = document.createElement('div'); strip.id = 'gpsStrip';
+  strip.style.cssText = 'display:none;font-family:monospace;font-size:11px;color:#a9cde6;background:#0d1520;border:1px solid #1e3a5f;padding:7px 10px;margin-bottom:6px;line-height:1.6;';
+  mapEl.parentNode.insertBefore(strip, mapEl);
+  var wid = null, marker = null, circle = null, follow = true, pos = null, compass = null, courseHdg = null, arrow = null, firstFix = true;
+  function esc(s) { return String(s).replace(/[&<>]/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }); }
+  function inRing(pt, ring) {
+    var x = pt[0], y = pt[1], ins = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) ins = !ins;
+    }
+    return ins;
+  }
+  function fieldAt(lat, lon) {
+    var fl = (typeof fields !== 'undefined' && fields) ? fields : [];
+    for (var i = 0; i < fl.length; i++) { var f = fl[i]; if (f.boundary && f.boundary.coordinates && inRing([lon, lat], f.boundary.coordinates[0])) return f; }
+    return null;
+  }
+  function headingNow() { return (compass !== null) ? compass : courseHdg; }
+  function drawArrow() {
+    if (!arrow) return;
+    var h = headingNow();
+    if (h === null || isNaN(h)) { arrow.style.display = 'none'; return; }
+    arrow.style.display = 'block'; arrow.style.transform = 'rotate(' + h + 'deg)';
+  }
+  function render() {
+    if (!pos) return;
+    var c = pos.coords, ft = Math.round(c.accuracy * 3.281), h = headingNow();
+    var f = fieldAt(c.latitude, c.longitude);
+    var dirs = ['N','NE','E','SE','S','SW','W','NW'];
+    var html = '<span style="color:#1a8cff;font-weight:bold;">LIVE GPS</span> &middot; accuracy ' + (ft > 600 ? 'about ' + Math.round(ft / 5280 * 10) / 10 + ' mi (laptop location is rough)' : '&plusmn;' + ft + ' ft');
+    if (c.speed && c.speed > 0.5) html += ' &middot; ' + Math.round(c.speed * 2.237) + ' mph';
+    if (h !== null && !isNaN(h)) html += ' &middot; heading ' + Math.round(h) + '&deg; ' + dirs[Math.round(h / 45) % 8];
+    html += '<br>' + (f ? '<span style="color:#00ffa3;font-weight:bold;">You are in ' + esc(f.name) + '</span>' + (f.areaAcres ? ' &middot; ' + (Math.round(f.areaAcres * 10) / 10) + ' ac' : '') : '<span style="color:#7ab8d4;">Not inside a saved field boundary</span>');
+    if (!follow) html += ' &middot; <a href="#" id="gpsRecenter" style="color:#ffb84d;">RE-CENTER</a>';
+    strip.innerHTML = html; strip.style.display = 'block';
+    var rc = document.getElementById('gpsRecenter');
+    if (rc) rc.onclick = function(e) { e.preventDefault(); follow = true; if (pos) leafletMap.panTo([pos.coords.latitude, pos.coords.longitude]); render(); };
+  }
+  function onFix(p) {
+    pos = p;
+    var ll = [p.coords.latitude, p.coords.longitude];
+    if (p.coords.heading !== null && !isNaN(p.coords.heading) && p.coords.speed > 0.5) courseHdg = p.coords.heading;
+    if (!marker) {
+      marker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="gpsDot"><b></b><i></i></div>', iconSize: [0, 0] }), interactive: false, keyboard: false, zIndexOffset: 2000 }).addTo(leafletMap);
+      circle = L.circle(ll, { radius: p.coords.accuracy, color: '#1a8cff', weight: 1, fillColor: '#1a8cff', fillOpacity: 0.1, interactive: false }).addTo(leafletMap);
+      arrow = marker.getElement().querySelector('b');
+    } else { marker.setLatLng(ll); circle.setLatLng(ll); circle.setRadius(p.coords.accuracy); }
+    drawArrow();
+    if (firstFix) { firstFix = false; leafletMap.setView(ll, Math.max(leafletMap.getZoom(), 16)); }
+    else if (follow) leafletMap.panTo(ll, { animate: true });
+    render();
+  }
+  function onErr(e) {
+    var msg = e && e.code === 1 ? 'Location is blocked. Allow location for agricast.farm in your browser settings, then tap LIVE GPS again.' : 'Could not get a GPS fix yet. Make sure location is on and you are outdoors or near a window.';
+    strip.style.display = 'block'; strip.innerHTML = '<span style="color:#ffb84d;">' + msg + '</span>';
+    if (e && e.code === 1) stop(true);
+  }
+  function onOrient(e) {
+    var h = null;
+    if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+    else if (e.absolute && typeof e.alpha === 'number') h = (360 - e.alpha) % 360;
+    if (h === null) return;
+    compass = h; drawArrow();
+  }
+  function stop(keepMsg) {
+    if (wid !== null) { navigator.geolocation.clearWatch(wid); wid = null; }
+    window.removeEventListener('deviceorientationabsolute', onOrient, true);
+    window.removeEventListener('deviceorientation', onOrient, true);
+    if (marker) { leafletMap.removeLayer(marker); marker = null; }
+    if (circle) { leafletMap.removeLayer(circle); circle = null; }
+    arrow = null; pos = null; compass = null; courseHdg = null; firstFix = true; follow = true;
+    if (!keepMsg) strip.style.display = 'none';
+    btn.innerHTML = '&#128225; LIVE GPS OFF'; btn.style.color = '#7ab8d4'; btn.style.borderColor = '#2a5278';
+  }
+  btn.onclick = async function() {
+    if (wid !== null) { stop(); return; }
+    if (!navigator.geolocation) { strip.style.display = 'block'; strip.textContent = 'This browser does not support GPS.'; return; }
+    try { ensureMap(); } catch (e) {}
+    if (!window.leafletMap) return;
+    // iPhone needs a tap to allow the compass sensor
+    try { if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+    window.addEventListener('deviceorientationabsolute', onOrient, true);
+    window.addEventListener('deviceorientation', onOrient, true);
+    follow = true; firstFix = true;
+    btn.innerHTML = '&#128225; LIVE GPS ON'; btn.style.color = '#1a8cff'; btn.style.borderColor = '#1a8cff';
+    strip.style.display = 'block'; strip.textContent = 'Finding your location...';
+    wid = navigator.geolocation.watchPosition(onFix, onErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+  };
+  var wire = setInterval(function() {
+    if (!window.leafletMap) return; clearInterval(wire);
+    leafletMap.on('dragstart', function() { if (wid !== null && follow) { follow = false; render(); } });
+  }, 800);
+})();
+</script>
 </body>
 </html>
