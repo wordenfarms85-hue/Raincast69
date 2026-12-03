@@ -3417,6 +3417,8 @@ function ensureMap() {
     // SAVI = (NIR-Red)/(NIR+Red+L)*(1+L), L=0.5; L is 5000 in raw DN units, less the -1000 BOA offset on both bands
     var expr = encodeURIComponent(savi ? '((B08-B04)/(B08+B04+3000))*1.5' : '(B08-B04)/(B08+B04)');
     var rescale = savi ? '-0.1,0.7' : '-0.2,0.8';
+    var bs = window.bdStretch;
+    if (bs && bs.index === (savi ? 'savi' : 'ndvi') && window.bdMaskOn) rescale = bs.lo.toFixed(3) + ',' + bs.hi.toFixed(3);
     var sharp = !!window.sharpenOn;
     return L.tileLayer('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + searchId
       + '/tiles/WebMercatorQuad/{z}/{x}/{y}@1x.png?collection=sentinel-2-l2a&assets=B04&assets=B08&expression=' + expr
@@ -3429,6 +3431,15 @@ function ensureMap() {
       attribution: 'Sentinel-2 / ESA via Microsoft Planetary Computer'
     });
   }
+
+  window.rebuildS2Layer = function() {
+    if (!window.ndviOn || !window.ndviSearchId || !window.ndviS2Layer) return;
+    leafletMap.removeLayer(window.ndviS2Layer);
+    window.ndviS2Layer = buildSentinelLayer(window.ndviSearchId);
+    window.ndviS2Layer.addTo(leafletMap);
+    var sl = document.getElementById('ndviOpacity');
+    window.setNDVIStrength(sl ? sl.value : 80);
+  };
 
   function populateNDVIDates() {
     var sel = document.getElementById('ndviDate');
@@ -3872,6 +3883,8 @@ function ensureMap() {
     if (!f || !f.boundary) { setStatus('Draw or import a boundary for this field first.', ''); return; }
     window.bdMaskOn = !window.bdMaskOn;
     bdApplyMask();
+    if (window.bdMaskOn) { window.scheduleFieldNDVI(); }
+    else if (window.bdStretch) { window.bdStretch = null; window.rebuildS2Layer(); }
   };
 
   window.scheduleFieldNDVI = function() {
@@ -3879,7 +3892,7 @@ function ensureMap() {
     window.bdStatsTimer = setTimeout(function() { computeFieldNDVI().catch(function(e) { console.log('field NDVI error:', e); }); }, 700);
   };
 
-  function bdHideStats() { var s = document.getElementById('bdStats'); if (s) s.style.display = 'none'; }
+  function bdHideStats() { var s = document.getElementById('bdStats'); if (s) s.style.display = 'none'; if (window.bdStretch) { window.bdStretch = null; if (window.rebuildS2Layer) window.rebuildS2Layer(); } }
 
   async function computeFieldNDVI() {
     var f = bdActive(), box = document.getElementById('bdStats');
@@ -3929,10 +3942,20 @@ function ensureMap() {
       var mean = sum / vals.length, sd = 0; vals.forEach(function(v) { sd += (v - mean) * (v - mean); }); sd = Math.sqrt(sd / vals.length);
       var q = function(p) { return vals[Math.min(vals.length - 1, Math.floor(p * vals.length))]; };
       var ppx = 40075016.686 * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z));
-      res = { mean: mean, sd: sd, p10: q(0.1), p90: q(0.9), min: vals[0], max: vals[vals.length - 1], n: vals.length, acres: vals.length * ppx * ppx / 4046.8564, weak: vals.filter(function(v) { return v < mean - sd; }).length / vals.length };
+      res = { p02: q(0.02), p98: q(0.98), mean: mean, sd: sd, p10: q(0.1), p90: q(0.9), min: vals[0], max: vals[vals.length - 1], n: vals.length, acres: vals.length * ppx * ppx / 4046.8564, weak: vals.filter(function(v) { return v < mean - sd; }).length / vals.length };
       window.bdStatsCache[key] = res;
     }
     if (bdActive() !== f || !window.ndviOn) return;
+    // FIELD ONLY: stretch the colors to this field's own range so it is compared only to itself
+    var oldS = window.bdStretch, newS = null;
+    if (window.bdMaskOn && res.p98 !== undefined) {
+      var lo2 = res.p02, hi2 = res.p98;
+      if (hi2 - lo2 < 0.06) { var mid = (hi2 + lo2) / 2; lo2 = mid - 0.03; hi2 = mid + 0.03; }
+      newS = { lo: lo2, hi: hi2, index: savi ? 'savi' : 'ndvi' };
+    }
+    var chg = (!oldS !== !newS) || (oldS && newS && (oldS.lo !== newS.lo || oldS.hi !== newS.hi || oldS.index !== newS.index));
+    window.bdStretch = newS;
+    if (chg) window.rebuildS2Layer();
     var nm = savi ? 'SAVI' : 'NDVI', r2 = function(v) { return v.toFixed(2); };
     box.style.display = 'block';
     box.innerHTML = '<span style="color:#fff;font-weight:bold;">' + f.name + '</span>'
@@ -3940,7 +3963,8 @@ function ensureMap() {
       + '<span style="color:#00ffa3;">' + nm + ' avg ' + r2(res.mean) + '</span> &middot; typical range ' + r2(res.p10) + ' to ' + r2(res.p90)
       + ' &middot; low ' + r2(res.min) + ' / high ' + r2(res.max) + '<br>'
       + '<span style="color:#7ab8d4;">' + Math.round(res.weak * 100) + '% of the field is weaker than average by more than 1 SD &middot; '
-      + ndviDateLabel() + '</span>';
+      + ndviDateLabel() + '</span>'
+      + (window.bdStretch ? '<br><span style="color:#ffb84d;">FIELD ONLY colors: stretched to this field alone (red = ' + r2(window.bdStretch.lo) + ', green = ' + r2(window.bdStretch.hi) + '). Compares areas within the field, not to other fields.</span>' : '');
   }
 
   // ─── QPE hover: rainfall total under the cursor (desktop) ───
@@ -4332,17 +4356,36 @@ async function fetchForecast(lat, lon, label) {
   setStatus("Fetching weather models for " + label + "...");
   currentLat = lat; currentLon = lon;
 
-  var modelFetches = MODELS.map(function(m){
-    return fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon
-      +"&hourly=precipitation&forecast_days=14&models="+m.api+"&timezone=auto")
-      .then(function(r){return r.json();}).catch(function(){return null;});
-  });
-  var agFetch = fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon
-    +"&hourly=et0_fao_evapotranspiration,temperature_2m,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_temperature_54cm&forecast_days=14&timezone=auto")
-    .then(function(r){return r.json();}).catch(function(){return null;});
+  // One timed request (retry once) so a slow phone connection never hangs on "Fetching weather models".
+  function omGet(url, ms) {
+    function once() {
+      var ctl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+      var t = ctl ? setTimeout(function(){ ctl.abort(); }, ms) : null;
+      return fetch(url, ctl ? { signal: ctl.signal } : undefined)
+        .then(function(r){ if (t) clearTimeout(t); if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    }
+    return once().catch(function(){ return new Promise(function(res){ setTimeout(res, 700); }).then(once); }).catch(function(){ return null; });
+  }
+  var base0 = "https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon;
+  // All 4 models in ONE request (was 4), plus the ag request = 2 requests total.
+  var multiFetch = omGet(base0+"&hourly=precipitation&forecast_days=14&models="+MODELS.map(function(m){return m.api;}).join(",")+"&timezone=auto", 12000)
+    .then(function(d){
+      if (!d || !d.hourly || !d.hourly.time) return null;
+      return MODELS.map(function(m){
+        var arr = d.hourly["precipitation_"+m.api];
+        return (arr && arr.some(function(v){return v!==null;})) ? { hourly:{ time:d.hourly.time, precipitation:arr } } : null;
+      });
+    });
+  var agFetch = omGet(base0+"&hourly=et0_fao_evapotranspiration,temperature_2m,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_temperature_54cm&forecast_days=14&timezone=auto", 15000);
 
-  var all = await Promise.all(modelFetches.concat([agFetch]));
-  var results = all.slice(0,4), agData = all[4];
+  var results = await multiFetch;
+  if (!results || !results.some(function(x){return x;})) {
+    // fallback: one request per model
+    results = await Promise.all(MODELS.map(function(m){
+      return omGet(base0+"&hourly=precipitation&forecast_days=14&models="+m.api+"&timezone=auto", 12000);
+    }));
+  }
+  var agData = await agFetch;
 
   var base = null;
   for (var i=0;i<results.length;i++){if(results[i]&&results[i].hourly&&results[i].hourly.time){base=results[i];break;}}
