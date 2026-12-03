@@ -625,10 +625,6 @@ window.toggleSeasonPanels = function(force, auto) {
 
 
 <!-- Field pins list -->
-<div id="fieldPinsSection" style="background:#0d1520;border:1px solid #2a5278;padding:14px 16px;margin-bottom:20px;display:none;">
-  <div class="section-title">SAVED FIELDS</div>
-  <div id="pinList"></div>
-</div>
 
 <!-- Main data tabs -->
 <div id="mainTabs" style="display:none; background:#0d1520; border:1px solid #2a5278; margin-bottom:20px;">
@@ -1230,7 +1226,7 @@ async function loadFieldsFromDB() {
   harvestCleanup();
   renderTags();
   renderMapPins();
-  setTimeout(fetchAllFieldPrecip, 500); // fetch precip after fields render
+  // saved-fields list and its per-field precip badges removed (fields live in the sidebar)
 }
 
 async function saveFieldToDB(field) {
