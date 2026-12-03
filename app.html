@@ -1182,6 +1182,29 @@ async function signOut() {
 }
 
 // ─── DB FIELD OPERATIONS ──────────────────────────────────────────────────────
+// Season cleanup: once a crop is past its harvest cutoff, clear that crop's data (crop, planting date, maturity, hybrid).
+// Boundaries and names stay. Cutoff = first time this date comes around after the planting date.
+var HARVEST_CLEAR = { corn:[12,1], soybeans:[11,15], wheat:[8,1], cotton:[12,15], sorghum:[12,1], canola:[8,15], chilipepper:[11,15], drybeans:[10,31] };
+function harvestCleanup() {
+  var now = new Date(), cleared = [];
+  var localH = {}; try { localH = JSON.parse(localStorage.getItem('agricast_field_hybrids') || '{}'); } catch (e) {}
+  fields.forEach(function(f) {
+    var rule = f.crop && HARVEST_CLEAR[f.crop];
+    if (!rule || !f.plantingDate) return;
+    var p = new Date(String(f.plantingDate).slice(0, 10) + 'T12:00:00');
+    if (isNaN(p)) return;
+    var cut = new Date(p.getFullYear(), rule[0] - 1, rule[1], 23, 59, 59);
+    if (cut <= p) cut = new Date(p.getFullYear() + 1, rule[0] - 1, rule[1], 23, 59, 59);
+    if (now <= cut) return;
+    cleared.push(f.name + ' (' + CROPS[f.crop].name.toLowerCase() + ')');
+    f.crop = null; f.plantingDate = null; f.maturitySelect = null; f.hybrid = null;
+    if (f.id && localH[f.id]) delete localH[f.id];
+    try { saveFieldToDB(f); } catch (e) {}
+  });
+  try { localStorage.setItem('agricast_field_hybrids', JSON.stringify(localH)); } catch (e) {}
+  if (cleared.length) setTimeout(function() { setStatus('Harvest is over, so crop data was cleared for: ' + cleared.join(', ') + '. Pick a new crop when you plant.', 'ok'); }, 1500);
+}
+
 async function loadFieldsFromDB() {
   if (!currentUser || guestMode) return;
   var res = await supa.from('fields').select('*').order('created_at', {ascending:true});
@@ -1198,6 +1221,7 @@ async function loadFieldsFromDB() {
       plantingDate:r.planting_date, maturitySelect:r.maturity_select,
       color:r.color||'#00c8ff', hybrid:hyb, boundary:r.boundary||null, areaAcres:r.area_acres||null };
   });
+  harvestCleanup();
   renderTags();
   renderMapPins();
   setTimeout(fetchAllFieldPrecip, 500); // fetch precip after fields render
