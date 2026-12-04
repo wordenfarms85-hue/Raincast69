@@ -6934,14 +6934,14 @@ initAuth();
               if (mean >= 0.25) {
                 var an = new Int8Array(W * H).fill(-128);
                 for (q = 0; q < gr.length; q++) if (inM[q] && !isNaN(gr[q])) an[q] = Math.max(-127, Math.min(127, Math.round((gr[q] - mean) * 200)));
-                crop.push({ an: an, yr: wi.yr });
+                crop.push({ an: an, yr: wi.yr, mean: mean });
               } else if (mean >= 0.03 && mean < 0.15) {
                 var br = await grid(sid, g, BRT), bs = 0, bn = 0;
                 for (q = 0; q < br.length; q++) if (inM[q] && !isNaN(br[q])) { bs += br[q]; bn++; }
                 if (bn / nM >= 0.6 && bs / bn < 3800) {
                   var bm = bs / bn, an2 = new Int8Array(W * H).fill(-128);
                   for (q = 0; q < br.length; q++) if (inM[q] && !isNaN(br[q])) an2[q] = Math.max(-127, Math.min(127, Math.round((br[q] - bm) / 12)));
-                  soil.push({ an: an2, yr: wi.yr });
+                  soil.push({ an: an2, yr: wi.yr, bm: bm });
                 }
               }
             }
@@ -6954,6 +6954,8 @@ initAuth();
     var d = { f: f, g: g, W: W, H: H, inM: inM, nM: nM, minLat: minLat, maxLat: maxLat, nCrop: crop.length, nSoil: soil.length, yC: yrsOf(crop), yS: yrsOf(soil), sc: null, ss: null };
     if (crop.length >= 3) d.sc = medScore(crop, 1 / 200, W * H, inM);
     if (soil.length >= 3) d.ss = medScore(soil, 12, W * H, inM);
+    if (crop.length >= 3) d.absC = median(crop.map(function(x) { return x.mean; }));
+    if (soil.length >= 3) d.absS = median(soil.map(function(x) { return x.bm; }));
     return d;
   }
 
@@ -7051,7 +7053,7 @@ initAuth();
     applyPtsVis();
     cur = { f: f, pts: pts }; savedRec = null;
     window.zoneLast = { fieldId: f.id || null, fieldName: f.name, mode: m, K: K, g: g, W: W, H: H, zone: zone,
-      zc: zc, zca: zca, zs: zs, acPx: acPx, ppx: ppx, pts: pts, names: S.names, unitK: unit.k, dates: { crop: data.nCrop, soil: data.nSoil } };
+      zc: zc, zca: zca, zs: zs, acPx: acPx, ppx: ppx, pts: pts, names: S.names, unitK: unit.k, dates: { crop: data.nCrop, soil: data.nSoil }, absC: data.absC, absS: data.absS };
     var rows = '', r, mv;
     for (r = K - 1; r >= 0; r--) if (zc[r]) { mv = zs[r] / zc[r] * unit.k; rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + hex(S.rgb[r]) + ';margin-right:5px;"></span>' + S.names[r] + ': ' + (zca[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (mv >= 0 ? '+' : '') + mv.toFixed(unit.dec) + ' ' + unit.label + '</div>'; }
     var weak = (m === 'crop' && spread < 0.04) ? 'This field varies very little in crop vigor (typical spread ' + spread.toFixed(2) + ' NDVI). Zones may not mean much here.'
@@ -7237,14 +7239,13 @@ initAuth();
     document.getElementById('zaSel').onclick = function() { setAll(true); };
     document.getElementById('zaNone').onclick = function() { setAll(false); };
     document.getElementById('zaX').onclick = function() { allOff(); };
-    document.getElementById('zaScaleF').onclick = function() { setShared(false); document.getElementById('zaScaleF').style.color = '#00ffa3'; document.getElementById('zaScaleF').style.borderColor = '#00ffa3'; var s2 = document.getElementById('zaScaleS'); s2.style.color = ''; s2.style.borderColor = ''; };
-    document.getElementById('zaScaleS').onclick = function() { setShared(true); document.getElementById('zaScaleS').style.color = '#00ffa3'; document.getElementById('zaScaleS').style.borderColor = '#00ffa3'; var s1 = document.getElementById('zaScaleF'); s1.style.color = ''; s1.style.borderColor = ''; };
+    ['F', 'R', 'A'].forEach(function(c) { document.getElementById('zaScale' + c).onclick = function() { setScale(c); ['F', 'R', 'A'].forEach(function(d) { var e = document.getElementById('zaScale' + d); e.style.color = d === c ? '#00ffa3' : ''; e.style.borderColor = d === c ? '#00ffa3' : ''; }); }; });
     document.getElementById('zaGo').onclick = allDraw;
     allPick();
   }
-  var allShared = (function() { try { return localStorage.getItem('zoneAllShared') === '1'; } catch (e) { return false; } })();
-  function setShared(v) { allShared = v; try { localStorage.setItem('zoneAllShared', v ? '1' : '0'); } catch (e) {} }
-  function scaleBtns() { var on = ' style="color:#00ffa3;border-color:#00ffa3;"'; return 'Colors: ' + allBtn('zaScaleF', 'PER FIELD', '', allShared ? '' : on) + allBtn('zaScaleS', 'SHARED SCALE', '', allShared ? on : ''); }
+  var allScale = (function() { try { var v = localStorage.getItem('zoneAllScale'); return (v === 'R' || v === 'A') ? v : 'F'; } catch (e) { return 'F'; } })();
+  function setScale(v) { allScale = v; try { localStorage.setItem('zoneAllScale', v); } catch (e) {} }
+  function scaleBtns() { var on = ' style="color:#00ffa3;border-color:#00ffa3;"'; return 'Colors: ' + allBtn('zaScaleF', 'PER FIELD', '', allScale === 'F' ? on : '') + allBtn('zaScaleR', 'SHARED (RELATIVE)', '', allScale === 'R' ? on : '') + allBtn('zaScaleA', 'ABSOLUTE', '', allScale === 'A' ? on : ''); }
   var UN = { crop: { label: 'NDVI vs field avg', dec: 2, min: 0.03 }, soil: { label: 'pts darker than field avg', dec: 1, min: 0.5 }, blend: { label: 'SD vs field avg', dec: 2, min: 0.4 } };
   async function allDraw() {
     var sel = allCtx.withZ.filter(function(f) { return allSel[f.id].on; });
@@ -7255,22 +7256,34 @@ initAuth();
       var r = await supa.from('field_zones').select('field_id,mode,k,stats,geojson,created_at').in('field_id', sel.map(function(x) { return x.id; })).in('mode', (function() { var wantModes = []; sel.forEach(function(f) { var m = allSel[f.id].mode; if (wantModes.indexOf(m) < 0) wantModes.push(m); }); return wantModes; })()).order('created_at', { ascending: false });
       if (r.error) throw new Error(r.error.message);
       var pick = {}; (r.data || []).forEach(function(rec) { var s = allSel[rec.field_id]; if (s && rec.mode === s.mode && !pick[rec.field_id] && rec.geojson) pick[rec.field_id] = rec; });
-      var lims = {}, RN = 11;
-      if (allShared) ['crop', 'soil', 'blend'].forEach(function(m) {
+      var rel = allScale === 'R', ab = allScale === 'A', lims = {}, alims = {}, RN = 11, noAbs = [];
+      function pct(v, q) { v.sort(function(x, y) { return x - y; }); return v[Math.min(v.length - 1, Math.max(0, Math.floor(q * v.length)))]; }
+      if (rel || ab) ['crop', 'soil', 'blend'].forEach(function(m) {
         var v = []; sel.forEach(function(f) { var rec = pick[f.id]; if (rec && rec.mode === m) (rec.stats || []).forEach(function(s) { if (typeof s.mean === 'number') v.push(Math.abs(s.mean)); }); });
-        if (v.length) { v.sort(function(a, b) { return a - b; }); lims[m] = Math.max(UN[m].min, v[Math.min(v.length - 1, Math.floor(0.95 * v.length))]); }
+        if (v.length) lims[m] = Math.max(UN[m].min, pct(v, 0.95));
+      });
+      if (ab) ['crop', 'soil'].forEach(function(m) {
+        var v = []; sel.forEach(function(f) { var rec = pick[f.id]; if (rec && rec.mode === m) (rec.stats || []).forEach(function(s) { if (typeof s.abs === 'number') v.push(s.abs); }); });
+        if (v.length) { var lo = pct(v.slice(), 0.05), hi = pct(v.slice(), 0.95), minSpan = m === 'crop' ? 0.1 : 1; if (hi - lo < minSpan) { var mid = (hi + lo) / 2; lo = mid - minSpan / 2; hi = mid + minSpan / 2; } alims[m] = { lo: lo, hi: hi }; }
       });
       function sharedColor(m, val) { var rgb = ramp(m === 'soil' ? 'soil' : 'crop', RN), x = Math.max(-1, Math.min(1, val / lims[m])); return hex(rgb[Math.round((x + 1) / 2 * (RN - 1))]); }
+      function absColor(m, val) { var rgb = ramp(m === 'soil' ? 'soil' : 'crop', RN), t = (val - alims[m].lo) / (alims[m].hi - alims[m].lo); t = Math.max(0, Math.min(1, t)); if (m === 'soil') t = 1 - t; return hex(rgb[Math.round(t * (RN - 1))]); }
+      function colorFor(m, p, rgb, i) {
+        if (ab && (m === 'crop' || m === 'soil')) return (typeof p.abs === 'number' && alims[m]) ? absColor(m, p.abs) : '#667788';
+        if ((rel || ab) && lims[m] && typeof p.mean === 'number') return sharedColor(m, p.mean);
+        return hex(rgb[i]);
+      }
       var g = L.featureGroup(), rows = '', n = 0, ac = 0;
       sel.forEach(function(f) {
         var rec = pick[f.id]; if (!rec) return;
-        var m = rec.mode, which = m === 'soil' ? 'soil' : 'crop', rgb = ramp(which, rec.k), nm = names(which, rec.k), sh = allShared && lims[m];
+        var m = rec.mode, which = m === 'soil' ? 'soil' : 'crop', rgb = ramp(which, rec.k), nm = names(which, rec.k);
+        if (ab && (m === 'crop' || m === 'soil') && !(rec.stats || []).some(function(s) { return typeof s.abs === 'number'; })) noAbs.push(f.name);
         L.geoJSON(rec.geojson, {
-          style: function(ft) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1), mv = ft.properties.mean;
-            var fc = (sh && typeof mv === 'number') ? sharedColor(m, mv) : hex(rgb[i]);
-            return { color: '#0d1520', weight: 0.5, opacity: 0.3, fillColor: fc, fillOpacity: opa }; },
-          onEachFeature: function(ft, ly) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1), mv = ft.properties.mean;
-            ly.bindTooltip(f.name + ': ' + (nm[i] || ('Zone ' + (i + 1))) + (sh && typeof mv === 'number' ? ', ' + (mv >= 0 ? '+' : '') + mv.toFixed(UN[m].dec) + ' ' + UN[m].label : '') + (ft.properties.acres ? ' (' + Number(ft.properties.acres).toFixed(1) + ' ac)' : ''), { sticky: true }); }
+          style: function(ft) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1); return { color: '#0d1520', weight: 0.5, opacity: 0.3, fillColor: colorFor(m, ft.properties, rgb, i), fillOpacity: opa }; },
+          onEachFeature: function(ft, ly) { var p = ft.properties, i = Math.min(rgb.length - 1, (p.zone || 1) - 1), tip = f.name + ': ' + (nm[i] || ('Zone ' + (i + 1)));
+            if (ab && typeof p.abs === 'number') tip += ', ' + (m === 'crop' ? 'NDVI ' + p.abs.toFixed(2) : 'soil brightness ' + p.abs.toFixed(1));
+            else if ((rel || ab) && typeof p.mean === 'number') tip += ', ' + (p.mean >= 0 ? '+' : '') + p.mean.toFixed(UN[m].dec) + ' ' + UN[m].label;
+            ly.bindTooltip(tip + (p.acres ? ' (' + Number(p.acres).toFixed(1) + ' ac)' : ''), { sticky: true }); }
         }).addTo(g);
         n++; ac += (rec.stats || []).reduce(function(s, x) { return s + (x.acres || 0); }, 0);
         rows += '<div>' + f.name + ': ' + MN[m] + ', ' + ((rec.stats && rec.stats.length) || rec.k) + ' zones</div>';
@@ -7279,22 +7292,30 @@ initAuth();
       clearAll(); pickOff(); if (allG && window.leafletMap) window.leafletMap.removeLayer(allG);
       g.addTo(window.leafletMap); allG = g;
       try { window.leafletMap.fitBounds(g.getBounds(), { padding: [30, 30] }); } catch (e) {}
-      var legend = '';
-      if (allShared) Object.keys(lims).forEach(function(m) {
+      var legend = '', bar = function(cols) { return '<div style="height:10px;border:1px solid #2a5278;background:linear-gradient(to right,' + cols + ');"></div>'; };
+      if (ab) Object.keys(alims).forEach(function(m) {
+        var cols = ramp(m === 'soil' ? 'soil' : 'crop', RN).map(hex).join(','), L1 = alims[m].lo, H1 = alims[m].hi, d = m === 'crop' ? 2 : 1;
+        legend += '<div style="margin-top:5px;"><b>' + MN[m] + '</b>: ' + (m === 'crop' ? 'typical NDVI of the field' : 'soil brightness index') + bar(cols)
+          + '<div style="display:flex;justify-content:space-between;"><span>' + (m === 'soil' ? 'lighter ' + H1.toFixed(d) : 'low ' + L1.toFixed(d)) + '</span><span>' + (m === 'soil' ? 'darker ' + L1.toFixed(d) : 'high ' + H1.toFixed(d)) + '</span></div></div>';
+      });
+      if ((rel || ab)) Object.keys(lims).forEach(function(m) {
+        if (ab && alims[m]) return;
         var cols = ramp(m === 'soil' ? 'soil' : 'crop', RN).map(hex).join(','), lim = lims[m], d = UN[m].dec;
-        legend += '<div style="margin-top:5px;"><b>' + MN[m] + '</b>: ' + UN[m].label + '<div style="height:10px;border:1px solid #2a5278;background:linear-gradient(to right,' + cols + ');"></div>'
+        legend += '<div style="margin-top:5px;"><b>' + MN[m] + '</b>: ' + UN[m].label + (ab ? ' (no absolute value for blend)' : '') + bar(cols)
           + '<div style="display:flex;justify-content:space-between;"><span>' + (m === 'soil' ? 'lighter ' : 'below ') + '-' + lim.toFixed(d) + '</span><span>field avg</span><span>' + (m === 'soil' ? 'darker ' : 'above ') + '+' + lim.toFixed(d) + '</span></div></div>';
       });
+      var note = allScale === 'F' ? 'Colors rank zones within each field.'
+        : rel ? 'One scale for every field shown. Colors show how far a zone sits above or below its own field average, not absolute values.'
+        : 'Absolute: colors compare real levels across fields. Each field level is its typical value over all clear dates since 2019, so crop rotation and weather years mix in.';
       say('<b style="color:#fff;">SAVED ZONES: ' + n + ' field' + (n === 1 ? '' : 's') + '</b> <span style="color:#00ffa3;">' + Math.round(ac) + ' ac</span><br>'
-        + '<div style="margin:3px 0;">' + scaleBtns() + '</div>'
-        + (allShared ? '<div style="color:#7ab8d4;">One scale for every field shown. Colors show how far a zone sits above or below its own field average, not absolute values.</div>' + legend : '<div style="color:#7ab8d4;">Colors rank zones within each field.</div>')
+        + '<div style="margin:3px 0;">' + scaleBtns() + '</div><div style="color:#7ab8d4;">' + note + '</div>' + legend
+        + (noAbs.length ? '<div style="color:#ffb300;margin-top:4px;">Gray = saved before absolute values existed. Rebuild with the ZONE QUEUE: ' + noAbs.join(', ') + '</div>' : '')
         + '<div style="max-height:110px;overflow:auto;margin-top:3px;">' + rows + '</div>'
         + allBtn('zaEdit', 'CHANGE SELECTION') + allBtn('zaHide', 'HIDE ALL'));
       document.getElementById('zoneBox').setAttribute('data-all', '1');
       document.getElementById('zaHide').onclick = function() { allOff(); };
       document.getElementById('zaEdit').onclick = function() { if (allG && window.leafletMap) window.leafletMap.removeLayer(allG); allG = null; allPanel(); };
-      document.getElementById('zaScaleF').onclick = function() { setShared(false); allDraw(); };
-      document.getElementById('zaScaleS').onclick = function() { setShared(true); allDraw(); };
+      ['F', 'R', 'A'].forEach(function(c) { document.getElementById('zaScale' + c).onclick = function() { setScale(c); allDraw(); }; });
     } catch (e) { say('ZONES: could not load saved zones (' + (e && e.message ? e.message : e) + ').'); }
   }
   var qRun = false, qStop = false, qStat = '', lastSay = '';
@@ -7547,7 +7568,8 @@ initAuth();
       feats.push({
         type: 'Feature',
         properties: { zone: k + 1, name: zl.names[k], acres: Math.round((zl.zca || zl.zc)[k] * zl.acPx * 100) / 100,
-          mean: Math.round(zl.zs[k] / zl.zc[k] * (zl.unitK || 1) * 1000) / 1000, mode: zl.mode, nzones: K },
+          mean: Math.round(zl.zs[k] / zl.zc[k] * (zl.unitK || 1) * 1000) / 1000,
+          abs: (function() { var mv = zl.zs[k] / zl.zc[k] * (zl.unitK || 1); if (zl.mode === 'crop' && typeof zl.absC === 'number') return Math.round((zl.absC + mv) * 1000) / 1000; if (zl.mode === 'soil' && typeof zl.absS === 'number') return Math.round((zl.absS / 100 - mv) * 100) / 100; return null; })(), mode: zl.mode, nzones: K },
         geometry: polys.length === 1 ? { type: 'Polygon', coordinates: polys[0] } : { type: 'MultiPolygon', coordinates: polys }
       });
     }
@@ -7683,7 +7705,7 @@ initAuth();
     if (!zl.fieldId) throw new Error('save this field first');
     var row = { user_id: currentUser.id, field_id: zl.fieldId, mode: zl.mode, k: zl.K, pixel_m: zl.ppx,
       dates_used: zl.dates || null, points: zl.pts || null, geojson: fc,
-      stats: fc.features.map(function(f) { return { zone: f.properties.zone, name: f.properties.name, acres: f.properties.acres, mean: f.properties.mean }; }) };
+      stats: fc.features.map(function(f) { return { zone: f.properties.zone, name: f.properties.name, acres: f.properties.acres, mean: f.properties.mean, abs: f.properties.abs }; }) };
     await supa.from('field_zones').delete().eq('field_id', zl.fieldId).eq('mode', zl.mode).eq('k', zl.K);
     var r = await supa.from('field_zones').insert(row).select('id').single();
     if (r.error) throw new Error(r.error.message);
