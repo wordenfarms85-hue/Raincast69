@@ -6650,7 +6650,22 @@ initAuth();
     for (i = 0; i < n; i++) out.push(i === 0 ? e[0] : i === n - 1 ? e[1] : 'Zone ' + (i + 1));
     return out;
   }
-  var savedRec = null;
+  var savedRec = null, opa = 0.8;
+  try { var sv = localStorage.getItem('agZoneOpa'); if (sv) opa = Math.max(0.05, Math.min(1, parseFloat(sv) || 0.8)); } catch (e) {}
+  function applyOpa(v) {
+    opa = v;
+    try { localStorage.setItem('agZoneOpa', String(v)); } catch (e) {}
+    if (!ov) return;
+    if (ov.setOpacity) ov.setOpacity(opa); else if (ov.setStyle) ov.setStyle({ fillOpacity: opa });
+  }
+  function opaHtml() {
+    return '<div style="margin-top:4px;color:#7ab8d4;">FADE <input id="zoneOpa" type="range" min="5" max="100" step="5" value="' + Math.round(opa * 100)
+      + '" style="vertical-align:middle;width:130px;"> <span id="zoneOpaV">' + Math.round(opa * 100) + '%</span></div>';
+  }
+  function wireOpa() {
+    var e = document.getElementById('zoneOpa'); if (!e) return;
+    e.oninput = function() { var v = parseInt(e.value, 10) / 100; applyOpa(v); var o = document.getElementById('zoneOpaV'); if (o) o.textContent = Math.round(v * 100) + '%'; };
+  }
   function dlCsv(f, pts, label) {
     var hdr = 'Field,Lat,Lon,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC', lines = [hdr];
     pts.slice().sort(function(a, b) { return a.z - b.z || a.n - b.n; }).forEach(function(pt) { lines.push('"' + String(f.name).replace(/"/g, '""') + '",' + pt.lat.toFixed(6) + ',' + pt.lon.toFixed(6) + ',,,,,,,,,,,'); });
@@ -6810,7 +6825,7 @@ initAuth();
     for (p = 0; p < size; p++) if (zone[p] >= 0) { cc = S.rgb[zone[p]]; im.data[p * 4] = cc[0]; im.data[p * 4 + 1] = cc[1]; im.data[p * 4 + 2] = cc[2]; im.data[p * 4 + 3] = 165; }
     ox.putImageData(im, 0, 0);
     var bounds = [[latOf(g.y0 + g.ny, z), lonOf(g.x0, z)], [latOf(g.y0, z), lonOf(g.x0 + g.nx, z)]];
-    ov = L.imageOverlay(oc.toDataURL('image/png'), bounds, { opacity: 0.8, interactive: false, className: 'zone-ov' }).addTo(window.leafletMap);
+    ov = L.imageOverlay(oc.toDataURL('image/png'), bounds, { opacity: opa, interactive: false, className: 'zone-ov' }).addTo(window.leafletMap);
     var N = Math.max(2 * K, Math.min(5 * K, Math.round(tot * acPx / 6))), pts = [], zi, cand, yy, xx, pq, cntZ, pick, step, pool, best, bdist;
     for (zi = 0; zi < K; zi++) {
       if (!zc[zi]) continue; cand = [];
@@ -6843,9 +6858,10 @@ initAuth();
       + (weak ? '<div style="color:#fbbf24;margin-top:4px;">' + weak + '</div>' : '')
       + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently different, not why. Check them against what you know.</div>'
       + btn('zmCrop', 'CROP', m === 'crop') + btn('zmSoil', 'SOIL COLOR', m === 'soil') + btn('zmBlend', 'BLEND', m === 'blend')
-      + '<div style="margin-top:3px;">ZONES: ' + kbtns + '</div>'
+      + '<div style="margin-top:3px;">ZONES: ' + kbtns + '</div>' + opaHtml()
       + '<button id="zoneSave">SAVE</button><button id="zoneShp">SHAPEFILE</button><button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
     KOPTS.forEach(function(k) { var e = document.getElementById('zk' + k); if (e) e.onclick = function() { if (k !== K) { K = k; render(mode); } }; });
+    wireOpa();
     document.getElementById('zmCrop').onclick = function() { render('crop'); };
     document.getElementById('zmSoil').onclick = function() { render('soil'); };
     document.getElementById('zmBlend').onclick = function() { render('blend'); };
@@ -6882,7 +6898,7 @@ initAuth();
     K = rec.k; mode = rec.mode; savedRec = rec; window.zoneGeo = rec.geojson;
     var S = setFor(mode); clearLayers();
     ov = L.geoJSON(rec.geojson, { style: function(ft) { var i = Math.min(S.rgb.length - 1, (ft.properties.zone || 1) - 1);
-      return { color: '#0d1520', weight: 1, opacity: 0.6, fillColor: hex(S.rgb[i]), fillOpacity: 0.65 }; } }).addTo(window.leafletMap);
+      return { color: '#0d1520', weight: 1, opacity: 0.6, fillColor: hex(S.rgb[i]), fillOpacity: opa }; } }).addTo(window.leafletMap);
     var pts = rec.points || [];
     mk = L.layerGroup();
     pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: hex(S.rgb[Math.min(S.rgb.length - 1, pt.z)]), fillOpacity: 1 }).bindTooltip(S.names[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
@@ -6895,8 +6911,9 @@ initAuth();
     var btn = function(id, label, on) { return '<button id="' + id + '" style="' + (on ? 'color:#00ffa3;border-color:#00ffa3;' : '') + '">' + label + '</button>'; };
     say('<b style="color:#fff;">' + f.name + ' ZONES: ' + S.title + '</b> <span style="color:#00ffa3;">SAVED</span><br>'
       + 'Saved ' + String(rec.created_at).slice(0, 10) + ', ' + rec.k + ' zones, ' + (rec.pixel_m ? Math.round(rec.pixel_m) + ' m pixels' : '10 m imagery') + '.' + rows
-      + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' saved sample points. Rebuild to change mode or zone count.</div>'
+      + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' saved sample points. Rebuild to change mode or zone count.</div>' + opaHtml()
       + btn('zoneShp', 'SHAPEFILE', false) + btn('zoneCsv', 'POINTS CSV', false) + btn('zoneRe', 'REBUILD', false) + btn('zoneClose', 'CLOSE', false));
+    wireOpa();
     document.getElementById('zoneClose').onclick = clearAll;
     document.getElementById('zoneCsv').onclick = function() { dlCsv(f, pts, S.title.toLowerCase()); };
     document.getElementById('zoneRe').onclick = function() { savedRec = null; window.zoneGeo = null; run(true); };
