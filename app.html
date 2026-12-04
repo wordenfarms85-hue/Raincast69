@@ -6043,15 +6043,16 @@ initAuth();
     var allF = (typeof fields !== 'undefined' && fields) ? fields : [], fl = allF.filter(function(f) { return fieldInFarm(f); }), b = fl.filter(function(f) { return f.boundary && f.boundary.coordinates; });
     var tot = 0; b.forEach(function(f) { tot += acresOf(f); });
     var h = '<span style="color:#7ab8d4;letter-spacing:1px;font-size:10px;">TOTAL ACRES IN BOUNDARIES' + (curFarm ? ' &middot; ' + (curFarm === '__none' ? 'NO FARM' : String(curFarm).replace(/</g, '&lt;').toUpperCase()) : '') + '</span><br><span style="color:#00ffa3;font-size:16px;font-weight:bold;">' + fmtAc(tot) + ' ac</span> <span style="color:#7ab8d4;">&middot; ' + b.length + ' of ' + fl.length + ' fields drawn</span>';
-    var by = {}, ks = [];
-    b.forEach(function(f) { var k = f.crop || '', a = acresOf(f); if (!by[k]) { by[k] = { ac: 0, n: 0 }; ks.push(k); } by[k].ac += a; by[k].n++; });
+    var by = {}, ks = [], ctot = 0;
+    b.forEach(function(f) { var k = f.crop || '', a = acresOf(f); if (/grass/i.test(k)) return; if (!by[k]) { by[k] = { ac: 0, n: 0 }; ks.push(k); } by[k].ac += a; by[k].n++; ctot += a; });
     ks.sort(function(x, y) { if (!x) return 1; if (!y) return -1; return by[y].ac - by[x].ac; });
     if (ks.length) {
       h += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid #1e3a5f;"><span style="color:#7ab8d4;letter-spacing:1px;font-size:10px;">ACRES BY CROP</span>';
       ks.forEach(function(k) {
-        var nm = k ? ((typeof CROPS !== 'undefined' && CROPS[k] && CROPS[k].name) || String(k).toUpperCase()) : 'NO CROP SET', pc = tot > 0 ? Math.round(by[k].ac / tot * 100) : 0;
+        var nm = k ? ((typeof CROPS !== 'undefined' && CROPS[k] && CROPS[k].name) || String(k).toUpperCase()) : 'NO CROP SET', pc = ctot > 0 ? Math.round(by[k].ac / ctot * 100) : 0;
         h += '<div style="display:flex;justify-content:space-between;gap:8px;"><span style="color:' + (k ? '#fff' : '#7ab8d4') + ';">' + nm + ' <span style="color:#7ab8d4;">&middot; ' + by[k].n + (by[k].n === 1 ? ' field' : ' fields') + ' &middot; ' + pc + '%</span></span><span style="color:#00ffa3;">' + fmtAc(by[k].ac) + ' ac</span></div>';
       });
+      if (ks.length > 1) h += '<div style="display:flex;justify-content:space-between;gap:8px;border-top:1px solid #1e3a5f;margin-top:2px;"><span style="color:#7ab8d4;">CROPLAND TOTAL</span><span style="color:#00ffa3;">' + fmtAc(ctot) + ' ac</span></div>';
       h += '</div>';
     }
     var act = (typeof activeField === 'number') ? allF[activeField] : null;
