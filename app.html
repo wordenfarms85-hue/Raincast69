@@ -6954,8 +6954,23 @@ initAuth();
     var N = Math.max(2 * K, Math.min(5 * K, Math.round(tot * acPx / 6))), pts = [], zi, cand, yy, xx, pq, cntZ, pick, step, pool, best, bdist;
     for (zi = 0; zi < K; zi++) {
       if (!zc[zi]) continue; cand = [];
-      for (yy = 3; yy < H - 3; yy++) for (xx = 3; xx < W - 3; xx++) { pq = yy * W + xx; if (zone[pq] !== zi) continue;
-        if (zone[pq - 3] < 0 || zone[pq + 3] < 0 || zone[pq - 3 * W] < 0 || zone[pq + 3 * W] < 0) continue; if ((xx + yy) % 2) continue; cand.push([xx, yy, sm[pq]]); }
+      // keep sample points well away from the field boundary (about 30 m) and from the outer edge of the zone raster (about 10 m); relax only if a zone has no room
+      var att, re9, rz9, rEdge = Math.max(4, Math.round(30 / ppx)), rZone = Math.max(3, Math.round(10 / ppx));
+      var dirs8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+      var okAt = function(ax0, ay0, re, rz) {
+        var d9, bx, by, rr, k9;
+        for (d9 = 0; d9 < 8; d9++) {
+          bx = ax0 + dirs8[d9][0] * rz; by = ay0 + dirs8[d9][1] * rz;
+          if (bx < 0 || by < 0 || bx >= W || by >= H || zone[by * W + bx] < 0) return false;
+          if (sdt && re > 0) for (k9 = 1; k9 <= 2; k9++) { rr = Math.round(re * k9 / 2); bx = ax0 + dirs8[d9][0] * rr; by = ay0 + dirs8[d9][1] * rr; if (bx < 0 || by < 0 || bx >= W || by >= H || sdt[(by * W + bx) * 4 + 3] <= 127) return false; }
+        }
+        return true;
+      };
+      for (att = 0; att < 3 && !cand.length; att++) {
+        re9 = att === 2 ? 0 : Math.max(2, Math.round(rEdge / (att + 1))); rz9 = att === 2 ? 3 : Math.max(3, Math.round(rZone / (att + 1)));
+        for (yy = 3; yy < H - 3; yy++) for (xx = 3; xx < W - 3; xx++) { if ((xx + yy) % 2) continue; pq = yy * W + xx; if (zone[pq] !== zi) continue;
+          if (okAt(xx, yy, re9, rz9)) cand.push([xx, yy, sm[pq]]); }
+      }
       if (!cand.length) continue; cntZ = Math.max(2, Math.round(N * zc[zi] / tot)); pick = [];
       cand.sort(function(a, b) { return Math.abs(a[2] - cen[zi]) - Math.abs(b[2] - cen[zi]); }); pick.push(cand[0]);
       step = Math.max(1, Math.floor(cand.length / 500)); pool = cand.filter(function(_, i2) { return i2 % step === 0; });
