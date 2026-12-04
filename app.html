@@ -4922,7 +4922,7 @@ window.renderTextForecast = async function(lat, lon, label) {
   try {
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon
       + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,precipitation_hours,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,et0_fao_evapotranspiration,shortwave_radiation_sum,uv_index_max,snowfall_sum,sunrise,sunset'
-      + '&hourly=relative_humidity_2m,dew_point_2m,cloud_cover,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_temperature_54cm,snow_depth,snowfall,temperature_2m'
+      + '&hourly=relative_humidity_2m,dew_point_2m,cloud_cover,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_temperature_54cm,snow_depth,snowfall,temperature_2m,precipitation_probability'
       + '&models=best_match&temperature_unit=fahrenheit&wind_speed_unit=mph&forecast_days=7&timezone=auto';
     var d = await (await fetch(url)).json();
     if (!d.daily) { out.textContent = 'Forecast unavailable right now.'; return; }
@@ -4952,9 +4952,10 @@ window.renderTextForecast = async function(lat, lon, label) {
       var hs = hv('snowfall'), ht = hv('temperature_2m'), sweMm = 0, estIn = 0, tw = 0;
       hs.forEach(function(s, k) { if (s > 0) { var w = s * 10 / 7; sweMm += w; estIn += w / 25.4 * tfRatio(ht[k]); tw += (ht[k] === null ? 30 : ht[k]) * w; } });
       tot.snowEst += estIn;
+      var hrl = []; idx.forEach(function(k) { var hh = +H.time[k].slice(11, 13); if (hh % 3 === 0) { var pp = H.precipitation_probability ? H.precipitation_probability[k] : null; hrl.push((hh % 12 || 12) + (hh < 12 ? 'a' : 'p') + ' ' + tfN(H.temperature_2m[k], 0) + '°' + (pp >= 20 ? ' (' + pp + '%)' : '')); } });
       var sg = sdl === null ? '--' : ((sdl * 39.37).toFixed(1) + '"');
       rows.push({
-        i: i, name: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), code: D.weather_code[i],
+        hr: hrl.join(' · '), i: i, name: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), code: D.weather_code[i],
         cond: TF_WX[D.weather_code[i]] || ('Weather code ' + D.weather_code[i]), tmax: tmax, tmin: tmin, rain: D.precipitation_sum[i] || 0, pop: D.precipitation_probability_max[i], wet: D.precipitation_hours[i],
         mods: mods, windMax: D.wind_speed_10m_max[i], gust: D.wind_gusts_10m_max[i], dir: tfDir(D.wind_direction_10m_dominant[i]),
         et: D.et0_fao_evapotranspiration[i], gdd: gdd, solar: D.shortwave_radiation_sum[i], uv: D.uv_index_max[i],
@@ -4978,6 +4979,7 @@ window.renderTextForecast = async function(lat, lon, label) {
     rows.forEach(function(r) {
       tx.push('');
       tx.push(icon(r.code) + ' ' + r.name.toUpperCase() + ' — ' + r.cond + '   🌡️ ' + tfN(r.tmax, 0) + '° / ' + tfN(r.tmin, 0) + '°F');
+      tx.push('   🕐 ' + r.hr);
       tx.push('   💧 ' + fp(r.rain) + ' · ' + tfN(r.pop, 0) + '% chance · ' + tfN(r.wet, 0) + ' wet hrs' + (r.mods.length ? '   🔬 ' + r.mods.join(' · ') : ''));
       if (r.snow) tx.push('   ❄️ Snow: model ' + tfSn(r.snow.model) + ' (7:1) · temp-based ' + tfSn(r.snow.est) + ' (~' + r.snow.ratio.toFixed(0) + ':1 at ' + r.snow.temp.toFixed(0) + '°F) · ' + r.ground + ' on ground');
       else tx.push('   ❄️ Snow: none · ' + r.ground + ' on ground');
@@ -5012,7 +5014,8 @@ window.renderTextForecast = async function(lat, lon, label) {
         + '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">'
         + '<div style="display:flex;align-items:center;gap:12px;"><span style="font-size:36px;line-height:1;">' + icon(r.code) + '</span><div><div style="font-weight:700;font-size:15px;color:#fff;">' + esc(r.name) + (r.i === 0 ? ' <span style="font-size:10px;color:#00c8ff;letter-spacing:1px;">TODAY</span>' : '') + '</div><div style="color:#7ab8d4;font-size:12px;">' + esc(r.cond) + '</div></div></div>'
         + '<div style="text-align:right;"><span style="font-size:26px;font-weight:700;color:#ffb84d;">' + tfN(r.tmax, 0) + '°</span> <span style="font-size:19px;color:#6cc8ff;">' + tfN(r.tmin, 0) + '°</span></div></div>'
-        + '<div style="height:5px;background:#0a1424;border-radius:3px;margin:10px 0 2px;overflow:hidden;"><div style="height:5px;width:' + pct + '%;background:linear-gradient(90deg,#2aa8ff,#6cc8ff);"></div></div>'
+        + '<div style="font-size:11px;color:#9fc8e6;margin-top:8px;line-height:1.5;">🕐 ' + esc(r.hr) + '</div>'
+        + '<div style="height:5px;background:#0a1424;border-radius:3px;margin:6px 0 2px;overflow:hidden;"><div style="height:5px;width:' + pct + '%;background:linear-gradient(90deg,#2aa8ff,#6cc8ff);"></div></div>'
         + '<div style="' + grid + 'margin-top:8px;">'
         + chip('💧', 'Rain', '<b>' + fp(r.rain) + '</b> &middot; ' + tfN(r.pop, 0) + '% chance &middot; ' + tfN(r.wet, 0) + ' wet hrs')
         + (r.snow
