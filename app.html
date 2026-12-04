@@ -5689,7 +5689,7 @@ initAuth();
     var desc = String(p.description || '').trim(), ins = String(p.instruction || '').trim();
     return '<div style="border-left:4px solid ' + c + ';padding:2px 0 2px 8px;margin:0 0 10px 0;">'
       + '<div style="font-weight:700;font-size:13px;color:' + c + ';">' + esc(p.event) + '</div>'
-      + '<div style="font-size:11px;color:#555;margin:1px 0 4px;">' + esc(untilText(p)) + (p.senderName ? ' &middot; ' + esc(p.senderName) : '') + '</div>'
+      + '<div style="font-size:11px;color:#9fc8e6;margin:1px 0 4px;">' + esc(untilText(p)) + (p.senderName ? ' &middot; ' + esc(p.senderName) : '') + '</div>'
       + '<div style="font-size:11px;font-weight:600;margin-bottom:4px;">' + esc(p.headline || '') + '</div>'
       + '<div style="font-size:11px;margin-bottom:4px;"><b>Area:</b> ' + esc(p.areaDesc || '') + '</div>'
       + (desc ? '<div style="font-size:11px;white-space:pre-wrap;line-height:1.4;">' + esc(desc) + '</div>' : '')
@@ -5700,9 +5700,9 @@ initAuth();
     if (!window.leafletMap) return;
     var hits = st.alerts.filter(function(a) { return a.geoms.some(function(g) { return inGeom(g, latlng.lat, latlng.lng); }); });
     if (!hits.length) return;
-    var html = '<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#111;max-height:260px;overflow:auto;">'
+    var html = '<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#cde;max-height:260px;overflow:auto;">'
       + hits.map(alertHtml).join('')
-      + '<div style="margin-top:6px;"><a href="javascript:void(0)" onclick="window.__alertDropPin(' + latlng.lat + ',' + latlng.lng + ')" style="font-size:11px;color:#0a6ebd;">&#128205; Add field pin here</a></div></div>';
+      + '<div style="margin-top:6px;"><a href="javascript:void(0)" onclick="window.__alertDropPin(' + latlng.lat + ',' + latlng.lng + ')" style="font-size:11px;color:#00c8ff;">&#128205; Add field pin here</a></div></div>';
     L.popup({ maxWidth: 320, maxHeight: 280 }).setLatLng(latlng).setContent(html).openOn(window.leafletMap);
   }
   window.__alertDropPin = function(lat, lon) {
