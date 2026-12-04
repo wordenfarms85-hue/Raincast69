@@ -6650,6 +6650,13 @@ initAuth();
     for (i = 0; i < n; i++) out.push(i === 0 ? e[0] : i === n - 1 ? e[1] : 'Zone ' + (i + 1));
     return out;
   }
+  var savedRec = null;
+  function dlCsv(f, pts, label) {
+    var hdr = 'Field,Lat,Lon,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC', lines = [hdr];
+    pts.slice().sort(function(a, b) { return a.z - b.z || a.n - b.n; }).forEach(function(pt) { lines.push('"' + String(f.name).replace(/"/g, '""') + '",' + pt.lat.toFixed(6) + ',' + pt.lon.toFixed(6) + ',,,,,,,,,,,'); });
+    var bl2 = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), an = document.createElement('a');
+    an.href = URL.createObjectURL(bl2); an.download = String(f.name).replace(/[^\w\- ]+/g, '') + ' ' + label + ' sample points.csv'; document.body.appendChild(an); an.click(); an.remove();
+  }
   function setFor(m) {
     var which = m === 'soil' ? 'soil' : 'crop';
     return { rgb: ramp(which, K), names: names(which, K), title: m === 'crop' ? 'CROP' : m === 'soil' ? 'SOIL COLOR' : 'BLEND' };
@@ -6758,6 +6765,7 @@ initAuth();
   function stdOf(a) { var s = 0, n = 0, v; for (var i = 0; i < a.length; i++) { v = a[i]; if (!isNaN(v)) { s += v; n++; } } if (!n) return 1; var m = s / n, q = 0; for (i = 0; i < a.length; i++) { v = a[i]; if (!isNaN(v)) q += (v - m) * (v - m); } return Math.sqrt(q / n) || 1; }
 
   async function render(m) {
+    if (!data) { run(true); return; }
     var f = data.f, W = data.W, H = data.H, g = data.g, z = g.z, inM = data.inM, S = setFor(m), size = W * H, i, p;
     mode = m; clearLayers();
     var score = new Float32Array(size).fill(NaN), unit;
@@ -6819,7 +6827,9 @@ initAuth();
     mk = L.layerGroup();
     pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: hex(S.rgb[pt.z]), fillOpacity: 1 }).bindTooltip(S.names[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
     mk.addTo(window.leafletMap);
-    cur = { f: f, pts: pts };
+    cur = { f: f, pts: pts }; savedRec = null;
+    window.zoneLast = { fieldId: f.id || null, fieldName: f.name, mode: m, K: K, g: g, W: W, H: H, zone: zone,
+      zc: zc, zs: zs, acPx: acPx, ppx: ppx, pts: pts, names: S.names, unitK: unit.k, dates: { crop: data.nCrop, soil: data.nSoil } };
     var rows = '', r, mv;
     for (r = K - 1; r >= 0; r--) if (zc[r]) { mv = zs[r] / zc[r] * unit.k; rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + hex(S.rgb[r]) + ';margin-right:5px;"></span>' + S.names[r] + ': ' + (zc[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (mv >= 0 ? '+' : '') + mv.toFixed(unit.dec) + ' ' + unit.label + '</div>'; }
     var weak = (m === 'crop' && spread < 0.04) ? 'This field varies very little in crop vigor (typical spread ' + spread.toFixed(2) + ' NDVI). Zones may not mean much here.'
@@ -6834,17 +6844,28 @@ initAuth();
       + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently different, not why. Check them against what you know.</div>'
       + btn('zmCrop', 'CROP', m === 'crop') + btn('zmSoil', 'SOIL COLOR', m === 'soil') + btn('zmBlend', 'BLEND', m === 'blend')
       + '<div style="margin-top:3px;">ZONES: ' + kbtns + '</div>'
-      + '<button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
+      + '<button id="zoneSave">SAVE</button><button id="zoneShp">SHAPEFILE</button><button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
     KOPTS.forEach(function(k) { var e = document.getElementById('zk' + k); if (e) e.onclick = function() { if (k !== K) { K = k; render(mode); } }; });
     document.getElementById('zmCrop').onclick = function() { render('crop'); };
     document.getElementById('zmSoil').onclick = function() { render('soil'); };
     document.getElementById('zmBlend').onclick = function() { render('blend'); };
     document.getElementById('zoneClose').onclick = clearAll;
-    document.getElementById('zoneCsv').onclick = function() {
-      var hdr = 'Field,Lat,Lon,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC', lines = [hdr];
-      pts.slice().sort(function(a, b) { return a.z - b.z || a.n - b.n; }).forEach(function(pt) { lines.push('"' + String(f.name).replace(/"/g, '""') + '",' + pt.lat.toFixed(6) + ',' + pt.lon.toFixed(6) + ',,,,,,,,,,,'); });
-      var bl2 = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), an = document.createElement('a');
-      an.href = URL.createObjectURL(bl2); an.download = String(f.name).replace(/[^\w\- ]+/g, '') + ' ' + S.title.toLowerCase() + ' sample points.csv'; document.body.appendChild(an); an.click(); an.remove();
+    document.getElementById('zoneCsv').onclick = function() { dlCsv(f, pts, S.title.toLowerCase()); };
+    document.getElementById('zoneSave').onclick = async function() {
+      var b = document.getElementById('zoneSave'); if (!b || b.disabled) return;
+      if (!f.id) { b.textContent = 'SAVE FIELD FIRST'; return; }
+      b.disabled = true; b.textContent = 'SAVING...';
+      try { var fc = window.zoneVectorize(window.zoneLast); await window.zoneDbSave(window.zoneLast, fc);
+        window.zoneGeo = fc; b.textContent = 'SAVED \u2713'; b.style.color = '#00ffa3'; b.style.borderColor = '#00ffa3';
+      } catch (e) { b.disabled = false; b.textContent = 'SAVE FAILED'; b.title = e && e.message ? e.message : String(e); }
+    };
+    document.getElementById('zoneShp').onclick = function() {
+      var b = document.getElementById('zoneShp'); b.textContent = 'BUILDING...';
+      setTimeout(function() {
+        try { var fc = window.zoneGeo && savedRec ? window.zoneGeo : window.zoneVectorize(window.zoneLast);
+          var cnt = window.zoneShp(fc, f.name, m + '_' + K + 'zone'); b.textContent = 'SHAPEFILE (' + cnt + ')';
+        } catch (e) { b.textContent = 'SHP FAILED'; b.title = e && e.message ? e.message : String(e); }
+      }, 30);
     };
   }
   function panel(msg) {
@@ -6857,12 +6878,47 @@ initAuth();
     document.getElementById('zmBlend').onclick = function() { render('blend'); };
     document.getElementById('zoneClose').onclick = clearAll;
   }
-  async function run() {
+  function drawSaved(rec, f) {
+    K = rec.k; mode = rec.mode; savedRec = rec; window.zoneGeo = rec.geojson;
+    var S = setFor(mode); clearLayers();
+    ov = L.geoJSON(rec.geojson, { style: function(ft) { var i = Math.min(S.rgb.length - 1, (ft.properties.zone || 1) - 1);
+      return { color: '#0d1520', weight: 1, opacity: 0.6, fillColor: hex(S.rgb[i]), fillOpacity: 0.65 }; } }).addTo(window.leafletMap);
+    var pts = rec.points || [];
+    mk = L.layerGroup();
+    pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: hex(S.rgb[Math.min(S.rgb.length - 1, pt.z)]), fillOpacity: 1 }).bindTooltip(S.names[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
+    mk.addTo(window.leafletMap);
+    cur = { f: f, pts: pts };
+    var rows = '';
+    (rec.stats || []).slice().sort(function(a, b) { return b.zone - a.zone; }).forEach(function(st) {
+      rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + hex(S.rgb[Math.min(S.rgb.length - 1, st.zone - 1)]) + ';margin-right:5px;"></span>' + st.name + ': ' + st.acres.toFixed(1) + ' ac</div>';
+    });
+    var btn = function(id, label, on) { return '<button id="' + id + '" style="' + (on ? 'color:#00ffa3;border-color:#00ffa3;' : '') + '">' + label + '</button>'; };
+    say('<b style="color:#fff;">' + f.name + ' ZONES: ' + S.title + '</b> <span style="color:#00ffa3;">SAVED</span><br>'
+      + 'Saved ' + String(rec.created_at).slice(0, 10) + ', ' + rec.k + ' zones, ' + (rec.pixel_m ? Math.round(rec.pixel_m) + ' m pixels' : '10 m imagery') + '.' + rows
+      + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' saved sample points. Rebuild to change mode or zone count.</div>'
+      + btn('zoneShp', 'SHAPEFILE', false) + btn('zoneCsv', 'POINTS CSV', false) + btn('zoneRe', 'REBUILD', false) + btn('zoneClose', 'CLOSE', false));
+    document.getElementById('zoneClose').onclick = clearAll;
+    document.getElementById('zoneCsv').onclick = function() { dlCsv(f, pts, S.title.toLowerCase()); };
+    document.getElementById('zoneRe').onclick = function() { savedRec = null; window.zoneGeo = null; run(true); };
+    document.getElementById('zoneShp').onclick = function() {
+      var b = document.getElementById('zoneShp'); b.textContent = 'BUILDING...';
+      setTimeout(function() {
+        try { var cnt = window.zoneShp(rec.geojson, f.name, rec.mode + '_' + rec.k + 'zone'); b.textContent = 'SHAPEFILE (' + cnt + ')'; }
+        catch (e) { b.textContent = 'SHP FAILED'; b.title = e && e.message ? e.message : String(e); }
+      }, 30);
+    };
+  }
+  async function run(force) {
     if (busy) return; var f = act();
     if (!f || !f.boundary) { say('ZONES: select a field with a boundary first.'); return; }
     busy = true; clearAll();
     var btn = document.getElementById('zoneBtn'); if (btn) { btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3'; }
     try {
+      if (!force && !data && f.id && window.zoneDbLoad) {
+        say('ZONES: checking saved zones for ' + f.name + '...');
+        var rec = null; try { rec = await window.zoneDbLoad(f.id); } catch (e) {}
+        if (rec && rec.geojson) { drawSaved(rec, f); busy = false; return; }
+      }
       if (!data || data.f !== f) { data = null; data = await collect(f); if (!data) { busy = false; clearAll(); return; } }
       await render(mode);
     } catch (e) { say('ZONES: something went wrong (' + (e && e.message ? e.message : e) + ').'); }
@@ -6875,17 +6931,273 @@ initAuth();
     if (document.getElementById('zoneBtn')) return true;
     var b = document.createElement('button'); b.id = 'zoneBtn'; b.innerHTML = '&#9638; ZONES'; b.title = 'Admin test: split this field into 3 to 12 zones from crop vigor, soil color, or both, with suggested sample points';
     b.style.cssText = 'display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;';
-    b.onclick = run; t.parentNode.insertBefore(b, t.nextSibling); return true;
+    b.onclick = function() { run(false); }; t.parentNode.insertBefore(b, t.nextSibling); return true;
   }
   var tries = 0, ti = setInterval(function() { if (add() || ++tries > 40) clearInterval(ti); }, 500);
   setInterval(function() {
     var b = document.getElementById('zoneBtn'); if (!b) return; var f = act();
     b.style.display = (window.isAdmin && f && f.boundary) ? 'inline-block' : 'none';
-    if (data && data.f !== f) data = null;
+    if (data && data.f !== f) { data = null; window.zoneGeo = null; }
     if (cur && cur.f !== f) clearAll();
     if (!window.isAdmin && (ov || mk)) clearAll();
   }, 1000);
 })();
 </script>
+<script id="zoneIoScript">
+(function(){
+  // ---------- helpers ----------
+  function lonOf(x, z) { return x / Math.pow(2, z) * 360 - 180; }
+  function latOf(y, z) { var n = Math.PI - 2 * Math.PI * y / Math.pow(2, z); return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))); }
+  function area2(r) { var a = 0, i, n = r.length; for (i = 0; i < n - 1; i++) a += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1]; return a / 2; }
+  function inRing(pt, r) {
+    var inside = false, i, j, xi, yi, xj, yj;
+    for (i = 0, j = r.length - 2; i < r.length - 1; j = i++) {
+      xi = r[i][0]; yi = r[i][1]; xj = r[j][0]; yj = r[j][1];
+      if (((yi > pt[1]) !== (yj > pt[1])) && (pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  function dp(pts, tol) {
+    if (pts.length < 3) return pts;
+    var keep = new Uint8Array(pts.length); keep[0] = 1; keep[pts.length - 1] = 1;
+    var stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      var se = stack.pop(), s = se[0], e = se[1], x1 = pts[s][0], y1 = pts[s][1], x2 = pts[e][0], y2 = pts[e][1];
+      var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy), best = -1, bi = -1, i, d;
+      for (i = s + 1; i < e; i++) {
+        if (len === 0) d = Math.sqrt(Math.pow(pts[i][0] - x1, 2) + Math.pow(pts[i][1] - y1, 2));
+        else d = Math.abs(dy * pts[i][0] - dx * pts[i][1] + x2 * y1 - y2 * x1) / len;
+        if (d > best) { best = d; bi = i; }
+      }
+      if (best > tol && bi > 0) { keep[bi] = 1; stack.push([s, bi]); stack.push([bi, e]); }
+    }
+    var out = []; for (i = 0; i < pts.length; i++) if (keep[i]) out.push(pts[i]);
+    return out.length >= 4 ? out : pts;
+  }
+  function traceRings(mask, W, H) {
+    var segs = new Map(), key = function(x, y) { return x + ',' + y; }, add = function(ax, ay, bx, by) {
+      var k = key(ax, ay), cur = segs.get(k); if (!cur) { cur = []; segs.set(k, cur); } cur.push([bx, by]);
+    };
+    var x, y, p;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      p = y * W + x; if (!mask[p]) continue;
+      if (y === 0 || !mask[p - W]) add(x, y, x + 1, y);
+      if (x === W - 1 || !mask[p + 1]) add(x + 1, y, x + 1, y + 1);
+      if (y === H - 1 || !mask[p + W]) add(x + 1, y + 1, x, y + 1);
+      if (x === 0 || !mask[p - 1]) add(x, y + 1, x, y);
+    }
+    var rings = [], guard = 0;
+    while (segs.size && guard++ < 200000) {
+      var it = segs.entries().next(); if (it.done) break;
+      var startK = it.value[0], startPt = startK.split(',').map(Number), ring = [startPt], cx = startPt[0], cy = startPt[1];
+      while (guard++ < 400000) {
+        var lst = segs.get(key(cx, cy)); if (!lst || !lst.length) break;
+        var nx = lst.shift(); if (!lst.length) segs.delete(key(cx, cy));
+        ring.push(nx); cx = nx[0]; cy = nx[1];
+        if (cx === startPt[0] && cy === startPt[1]) break;
+      }
+      if (ring.length > 3) rings.push(ring);
+    }
+    return rings;
+  }
+  function collapse(ring) {
+    var out = [ring[0]], i, n = ring.length;
+    for (i = 1; i < n - 1; i++) {
+      var a = out[out.length - 1], b = ring[i], c = ring[i + 1];
+      if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue;
+      out.push(b);
+    }
+    out.push(ring[n - 1]);
+    return out;
+  }
+  // ---------- vectorize ----------
+  window.zoneVectorize = function(zl) {
+    var W = zl.W, H = zl.H, z = zl.g.z, x0 = zl.g.x0, y0 = zl.g.y0, K = zl.K, feats = [], k;
+    var tolDeg = Math.max(zl.ppx * 0.45, 5) / 111320;
+    for (k = 0; k < K; k++) {
+      if (!zl.zc[k]) continue;
+      var mask = new Uint8Array(W * H), i;
+      for (i = 0; i < W * H; i++) if (zl.zone[i] === k) mask[i] = 1;
+      var rings = traceRings(mask, W, H).map(collapse).map(function(r) {
+        var g = r.map(function(pt) { return [lonOf(x0 + pt[0] / 256, z), latOf(y0 + pt[1] / 256, z)]; });
+        g = dp(g, tolDeg);
+        if (g[0][0] !== g[g.length - 1][0] || g[0][1] !== g[g.length - 1][1]) g.push([g[0][0], g[0][1]]);
+        return g;
+      }).filter(function(r) { return r.length >= 4 && Math.abs(area2(r)) > 1e-11; });
+      if (!rings.length) continue;
+      var depth = rings.map(function(r, ri) {
+        var d = 0, pt = r[0];
+        rings.forEach(function(o, oi) { if (oi !== ri && inRing(pt, o)) d++; });
+        return d;
+      });
+      var polys = [];
+      rings.forEach(function(r, ri) {
+        if (depth[ri] % 2) return;
+        var outer = area2(r) < 0 ? r.slice().reverse() : r, holes = [];
+        rings.forEach(function(o, oi) {
+          if (oi === ri || depth[oi] !== depth[ri] + 1) return;
+          if (!inRing(o[0], r)) return;
+          holes.push(area2(o) > 0 ? o.slice().reverse() : o);
+        });
+        polys.push([outer].concat(holes));
+      });
+      if (!polys.length) continue;
+      feats.push({
+        type: 'Feature',
+        properties: { zone: k + 1, name: zl.names[k], acres: Math.round(zl.zc[k] * zl.acPx * 100) / 100,
+          mean: Math.round(zl.zs[k] / zl.zc[k] * (zl.unitK || 1) * 1000) / 1000, mode: zl.mode, nzones: K },
+        geometry: polys.length === 1 ? { type: 'Polygon', coordinates: polys[0] } : { type: 'MultiPolygon', coordinates: polys }
+      });
+    }
+    return { type: 'FeatureCollection', features: feats };
+  };
+  // ---------- shapefile ----------
+  function ringsOf(geom) {
+    if (geom.type === 'Polygon') return [geom.coordinates];
+    return geom.coordinates;
+  }
+  function shpWrite(fc) {
+    var recs = [], all = [181, 91, -181, -91], i;
+    fc.features.forEach(function(ft) {
+      var parts = [], pts = [], bb = [181, 91, -181, -91];
+      ringsOf(ft.geometry).forEach(function(poly) {
+        poly.forEach(function(ring, ri) {
+          var r = ring.slice(), a = area2(r);
+          if (ri === 0 ? a > 0 : a < 0) r.reverse();
+          parts.push(pts.length);
+          r.forEach(function(c) {
+            pts.push(c);
+            if (c[0] < bb[0]) bb[0] = c[0]; if (c[1] < bb[1]) bb[1] = c[1];
+            if (c[0] > bb[2]) bb[2] = c[0]; if (c[1] > bb[3]) bb[3] = c[1];
+          });
+        });
+      });
+      for (i = 0; i < 4; i++) { if (i < 2) { if (bb[i] < all[i]) all[i] = bb[i]; } else if (bb[i] > all[i]) all[i] = bb[i]; }
+      recs.push({ parts: parts, pts: pts, bb: bb });
+    });
+    var sizes = recs.map(function(r) { return 44 + 4 * r.parts.length + 16 * r.pts.length; });
+    var shpLen = 100, shxLen = 100;
+    sizes.forEach(function(s) { shpLen += 8 + s; shxLen += 8; });
+    var shp = new ArrayBuffer(shpLen), shx = new ArrayBuffer(shxLen), ds = new DataView(shp), dx = new DataView(shx);
+    function head(d, words) {
+      d.setInt32(0, 9994); d.setInt32(24, words);
+      d.setInt32(28, 1000, true); d.setInt32(32, 5, true);
+      d.setFloat64(36, all[0], true); d.setFloat64(44, all[1], true);
+      d.setFloat64(52, all[2], true); d.setFloat64(60, all[3], true);
+    }
+    head(ds, shpLen / 2); head(dx, shxLen / 2);
+    var off = 100, xo = 100;
+    recs.forEach(function(r, n) {
+      var cl = sizes[n];
+      ds.setInt32(off, n + 1); ds.setInt32(off + 4, cl / 2);
+      var o = off + 8;
+      ds.setInt32(o, 5, true);
+      ds.setFloat64(o + 4, r.bb[0], true); ds.setFloat64(o + 12, r.bb[1], true);
+      ds.setFloat64(o + 20, r.bb[2], true); ds.setFloat64(o + 28, r.bb[3], true);
+      ds.setInt32(o + 36, r.parts.length, true); ds.setInt32(o + 40, r.pts.length, true);
+      var pp = o + 44;
+      r.parts.forEach(function(v, k2) { ds.setInt32(pp + 4 * k2, v, true); });
+      var qq = pp + 4 * r.parts.length;
+      r.pts.forEach(function(c, k3) { ds.setFloat64(qq + 16 * k3, c[0], true); ds.setFloat64(qq + 16 * k3 + 8, c[1], true); });
+      dx.setInt32(xo, off / 2); dx.setInt32(xo + 4, cl / 2); xo += 8;
+      off += 8 + cl;
+    });
+    return { shp: new Uint8Array(shp), shx: new Uint8Array(shx) };
+  }
+  function dbfWrite(fc, fieldName) {
+    var cols = [['ZONE', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['MEAN', 'N', 12, 3], ['MODE', 'C', 10, 0], ['NZONES', 'N', 4, 0], ['BUILT', 'C', 10, 0]];
+    var recLen = 1, n = fc.features.length, dl = new Date();
+    var today = dl.getFullYear() + '-' + String(dl.getMonth() + 1).padStart(2, '0') + '-' + String(dl.getDate()).padStart(2, '0');
+    cols.forEach(function(c) { recLen += c[2]; });
+    var hLen = 33 + 32 * cols.length, buf = new Uint8Array(hLen + recLen * n + 1), dv = new DataView(buf.buffer), d = new Date();
+    buf[0] = 3; buf[1] = d.getFullYear() - 1900; buf[2] = d.getMonth() + 1; buf[3] = d.getDate();
+    dv.setInt32(4, n, true); dv.setInt16(8, hLen, true); dv.setInt16(10, recLen, true);
+    var p = 32;
+    cols.forEach(function(c) {
+      var nm = c[0].slice(0, 10), i;
+      for (i = 0; i < nm.length; i++) buf[p + i] = nm.charCodeAt(i);
+      buf[p + 11] = c[1].charCodeAt(0); buf[p + 16] = c[2]; buf[p + 17] = c[3];
+      p += 32;
+    });
+    buf[p] = 0x0d; p += 1;
+    fc.features.forEach(function(ft) {
+      var pr = ft.properties, vals = [String(pr.zone), String(pr.name), String(fieldName), pr.acres.toFixed(2), pr.mean.toFixed(3), String(pr.mode).toUpperCase(), String(pr.nzones), today];
+      buf[p] = 32; p += 1;
+      cols.forEach(function(c, ci) {
+        var s = vals[ci] == null ? '' : String(vals[ci]);
+        if (s.length > c[2]) s = s.slice(0, c[2]);
+        s = c[1] === 'N' ? s.padStart(c[2], ' ') : s.padEnd(c[2], ' ');
+        for (var i = 0; i < c[2]; i++) buf[p + i] = s.charCodeAt(i) & 0xff;
+        p += c[2];
+      });
+    });
+    buf[p] = 0x1a;
+    return buf;
+  }
+  var PRJ = 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
+  // ---------- zip (stored) ----------
+  var CRCT = (function() { var t = new Uint32Array(256), c, n, k; for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(u8) { var c = 0xFFFFFFFF, i; for (i = 0; i < u8.length; i++) c = CRCT[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  function zipStore(files) {
+    var enc = new TextEncoder(), parts = [], cen = [], off = 0, d = new Date();
+    var dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() / 2)) & 0xFFFF;
+    var dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+    files.forEach(function(f) {
+      var nm = enc.encode(f.name), data = f.data, c = crc32(data);
+      var lh = new Uint8Array(30 + nm.length), lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0, true); lv.setUint16(8, 0, true);
+      lv.setUint16(10, dt, true); lv.setUint16(12, dd, true); lv.setUint32(14, c, true);
+      lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true); lv.setUint16(26, nm.length, true);
+      lh.set(nm, 30); parts.push(lh); parts.push(data);
+      var ch = new Uint8Array(46 + nm.length), cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+      cv.setUint16(10, 0, true); cv.setUint16(12, dt, true); cv.setUint16(14, dd, true);
+      cv.setUint32(16, c, true); cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nm.length, true); cv.setUint32(42, off, true);
+      ch.set(nm, 46); cen.push(ch);
+      off += lh.length + data.length;
+    });
+    var cenLen = 0; cen.forEach(function(c) { cenLen += c.length; });
+    var end = new Uint8Array(22), ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+    ev.setUint32(12, cenLen, true); ev.setUint32(16, off, true);
+    return new Blob(parts.concat(cen, [end]), { type: 'application/zip' });
+  }
+  window.zoneShp = function(fc, fieldName, label) {
+    if (!fc || !fc.features || !fc.features.length) throw new Error('no zone polygons');
+    var sh = shpWrite(fc), base = String(fieldName).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') + '_' + label;
+    var enc = new TextEncoder();
+    var blob = zipStore([
+      { name: base + '.shp', data: sh.shp }, { name: base + '.shx', data: sh.shx },
+      { name: base + '.dbf', data: dbfWrite(fc, fieldName) }, { name: base + '.prj', data: enc.encode(PRJ) },
+      { name: base + '.cpg', data: enc.encode('UTF-8') }
+    ]);
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = base + '_shapefile.zip';
+    document.body.appendChild(a); a.click(); a.remove();
+    return fc.features.length;
+  };
+  // ---------- db ----------
+  window.zoneDbSave = async function(zl, fc) {
+    if (!zl.fieldId) throw new Error('save this field first');
+    var row = { user_id: currentUser.id, field_id: zl.fieldId, mode: zl.mode, k: zl.K, pixel_m: zl.ppx,
+      dates_used: zl.dates || null, points: zl.pts || null, geojson: fc,
+      stats: fc.features.map(function(f) { return { zone: f.properties.zone, name: f.properties.name, acres: f.properties.acres, mean: f.properties.mean }; }) };
+    await supa.from('field_zones').delete().eq('field_id', zl.fieldId).eq('mode', zl.mode).eq('k', zl.K);
+    var r = await supa.from('field_zones').insert(row).select('id').single();
+    if (r.error) throw new Error(r.error.message);
+    return r.data;
+  };
+  window.zoneDbLoad = async function(fieldId) {
+    if (!fieldId) return null;
+    var r = await supa.from('field_zones').select('id,mode,k,pixel_m,stats,points,geojson,created_at').eq('field_id', fieldId).order('created_at', { ascending: false }).limit(1);
+    return (r.data && r.data.length) ? r.data[0] : null;
+  };
+  window.zoneDbList = async function(fieldId) {
+    var r = await supa.from('field_zones').select('id,mode,k,created_at').eq('field_id', fieldId).order('created_at', { ascending: false });
+    return r.data || [];
+  };
+  window.zoneDbDelete = async function(id) { await supa.from('field_zones').delete().eq('id', id); };
+})();
+<\/script>
 </body>
 </html>
