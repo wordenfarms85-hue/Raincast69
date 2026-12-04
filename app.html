@@ -7181,35 +7181,82 @@ initAuth();
     var ab = document.getElementById('zoneAllBtn'); if (ab) { ab.style.color = '#7ab8d4'; ab.style.borderColor = '#2a5278'; }
     var bx = document.getElementById('zoneBox'); if (bx && bx.getAttribute('data-all')) { bx.style.display = 'none'; bx.removeAttribute('data-all'); }
   }
-  async function showAll() {
-    if (allG) { allOff(); return; }
-    var fl = fields.filter(function(x) { return x && x.id && x.boundary; });
-    if (!fl.length) { say('ZONES: no fields with boundaries yet.'); return; }
-    var ab = document.getElementById('zoneAllBtn'); if (ab) { ab.style.color = '#00ffa3'; ab.style.borderColor = '#00ffa3'; }
-    say('ZONES: loading saved zones for ' + fl.length + ' fields...');
+  var MN = { crop: 'CROP', soil: 'SOIL COLOR', blend: 'BLEND' }, allSel = {}, allCtx = null;
+  function allSelLoad() { try { return JSON.parse(localStorage.getItem('zoneAllSel') || 'null') || {}; } catch (e) { return {}; } }
+  function allSelSave() { try { localStorage.setItem('zoneAllSel', JSON.stringify(allSel)); } catch (e) {} }
+  function allBtn(id, label, cls, extra) { return '<button id="' + id + '"' + (cls ? ' class="' + cls + '"' : '') + (extra || '') + '>' + label + '</button>'; }
+  function allPanel() {
+    var withZ = allCtx.withZ, info = allCtx.info;
+    var rows = withZ.map(function(f) {
+      var s = allSel[f.id], o = info[f.id];
+      var opts = ['crop', 'soil', 'blend'].filter(function(m) { return o.modes.indexOf(m) >= 0; }).map(function(m) { return '<option value="' + m + '"' + (m === s.mode ? ' selected' : '') + '>' + MN[m] + '</option>'; }).join('');
+      return '<div style="display:flex;align-items:center;gap:6px;margin:2px 0;"><input type="checkbox" class="zaC" data-f="' + f.id + '"' + (s.on ? ' checked' : '') + '><span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">' + f.name + '</span><select class="zaM" data-f="' + f.id + '" style="background:#0d1520;color:#7ab8d4;border:1px solid #2a5278;font-family:monospace;font-size:10px;">' + opts + '</select></div>';
+    }).join('');
+    say('<b style="color:#fff;">SHOW SAVED ZONES</b> <span style="color:#00ffa3;">' + withZ.length + ' of ' + allCtx.total + ' fields have saved zones</span>'
+      + '<div style="margin:4px 0;">Set all to: ' + ['crop', 'soil', 'blend'].map(function(m) { return allBtn('', MN[m], 'zaSet', ' data-m="' + m + '"'); }).join('') + '</div>'
+      + '<div style="max-height:200px;overflow:auto;">' + rows + '</div>'
+      + '<div style="margin-top:4px;">' + allBtn('zaSel', 'SELECT ALL') + allBtn('zaNone', 'NONE') + allBtn('zaGo', 'SHOW') + allBtn('zaX', 'CLOSE') + '</div>');
+    var bx = document.getElementById('zoneBox'); bx.setAttribute('data-all', '1');
+    Array.prototype.forEach.call(bx.querySelectorAll('.zaC'), function(c) { c.onchange = function() { allSel[c.getAttribute('data-f')].on = c.checked; }; });
+    Array.prototype.forEach.call(bx.querySelectorAll('.zaM'), function(s) { s.onchange = function() { allSel[s.getAttribute('data-f')].mode = s.value; }; });
+    Array.prototype.forEach.call(bx.querySelectorAll('.zaSet'), function(b) { b.onclick = function() {
+      var m = b.getAttribute('data-m');
+      withZ.forEach(function(f) { if (info[f.id].modes.indexOf(m) >= 0) allSel[f.id].mode = m; });
+      Array.prototype.forEach.call(bx.querySelectorAll('.zaM'), function(s) { var o = info[s.getAttribute('data-f')]; if (o.modes.indexOf(m) >= 0) s.value = m; });
+    }; });
+    function setAll(v) { withZ.forEach(function(f) { allSel[f.id].on = v; }); Array.prototype.forEach.call(bx.querySelectorAll('.zaC'), function(c) { c.checked = v; }); }
+    document.getElementById('zaSel').onclick = function() { setAll(true); };
+    document.getElementById('zaNone').onclick = function() { setAll(false); };
+    document.getElementById('zaX').onclick = function() { allOff(); };
+    document.getElementById('zaGo').onclick = allDraw;
+  }
+  async function allDraw() {
+    var sel = allCtx.withZ.filter(function(f) { return allSel[f.id].on; });
+    var go = document.getElementById('zaGo');
+    if (!sel.length) { if (go) { go.textContent = 'PICK A FIELD'; setTimeout(function() { var g2 = document.getElementById('zaGo'); if (g2) g2.textContent = 'SHOW'; }, 1500); } return; }
+    allSelSave(); if (go) go.textContent = 'LOADING...';
     try {
-      var r = await supa.from('field_zones').select('field_id,mode,k,stats,geojson,created_at').in('field_id', fl.map(function(x) { return x.id; })).order('created_at', { ascending: false });
+      var r = await supa.from('field_zones').select('field_id,mode,k,stats,geojson,created_at').in('field_id', sel.map(function(x) { return x.id; })).order('created_at', { ascending: false });
       if (r.error) throw new Error(r.error.message);
-      var latest = {}; (r.data || []).forEach(function(rec) { if (!latest[rec.field_id] && rec.geojson) latest[rec.field_id] = rec; });
-      var g = L.featureGroup(), rows = '', missing = [], n = 0, ac = 0;
-      fl.forEach(function(f) {
-        var rec = latest[f.id]; if (!rec) { missing.push(f.name); return; }
+      var pick = {}; (r.data || []).forEach(function(rec) { var s = allSel[rec.field_id]; if (s && rec.mode === s.mode && !pick[rec.field_id] && rec.geojson) pick[rec.field_id] = rec; });
+      var g = L.featureGroup(), rows = '', n = 0, ac = 0;
+      sel.forEach(function(f) {
+        var rec = pick[f.id]; if (!rec) return;
         var which = rec.mode === 'soil' ? 'soil' : 'crop', rgb = ramp(which, rec.k), nm = names(which, rec.k);
         L.geoJSON(rec.geojson, {
           style: function(ft) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1); return { color: '#0d1520', weight: 0.5, opacity: 0.3, fillColor: hex(rgb[i]), fillOpacity: opa }; },
           onEachFeature: function(ft, ly) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1); ly.bindTooltip(f.name + ': ' + (nm[i] || ('Zone ' + (i + 1))) + (ft.properties.acres ? ' (' + Number(ft.properties.acres).toFixed(1) + ' ac)' : ''), { sticky: true }); }
         }).addTo(g);
         n++; ac += (rec.stats || []).reduce(function(s, x) { return s + (x.acres || 0); }, 0);
-        rows += '<div>' + f.name + ': ' + ((rec.stats && rec.stats.length) || rec.k) + ' zones, ' + (rec.mode === 'soil' ? 'soil' : rec.mode === 'blend' ? 'blend' : 'crop') + ', saved ' + String(rec.created_at).slice(0, 10) + '</div>';
+        rows += '<div>' + f.name + ': ' + MN[rec.mode] + ', ' + ((rec.stats && rec.stats.length) || rec.k) + ' zones</div>';
       });
-      if (!n) { allOff(); say('ZONES: none of your ' + fl.length + ' fields have saved zones yet. Open a field and tap ZONES to build one.'); return; }
-      clearAll(); g.addTo(window.leafletMap); allG = g;
+      if (!n) { say('ZONES: nothing to draw for that selection.'); return; }
+      clearAll(); if (allG && window.leafletMap) window.leafletMap.removeLayer(allG);
+      g.addTo(window.leafletMap); allG = g;
       try { window.leafletMap.fitBounds(g.getBounds(), { padding: [30, 30] }); } catch (e) {}
-      ab = document.getElementById('zoneAllBtn'); if (ab) { ab.style.color = '#00ffa3'; ab.style.borderColor = '#00ffa3'; }
-      say('<b style="color:#fff;">SAVED ZONES: ' + n + ' of ' + fl.length + ' fields</b> <span style="color:#00ffa3;">' + Math.round(ac) + ' ac</span><br><div style="max-height:140px;overflow:auto;">' + rows + '</div>'
-        + (missing.length ? '<div style="margin-top:4px;color:#7ab8d4;">No saved zones: ' + missing.join(', ') + '</div>' : '') + '<button id="zoneAllClose">HIDE ALL</button>');
-      var bx = document.getElementById('zoneBox'); bx.setAttribute('data-all', '1');
-      document.getElementById('zoneAllClose').onclick = function() { allOff(); };
+      say('<b style="color:#fff;">SAVED ZONES: ' + n + ' field' + (n === 1 ? '' : 's') + '</b> <span style="color:#00ffa3;">' + Math.round(ac) + ' ac</span><br><div style="max-height:140px;overflow:auto;">' + rows + '</div>'
+        + allBtn('zaEdit', 'CHANGE SELECTION') + allBtn('zaHide', 'HIDE ALL'));
+      document.getElementById('zoneBox').setAttribute('data-all', '1');
+      document.getElementById('zaHide').onclick = function() { allOff(); };
+      document.getElementById('zaEdit').onclick = function() { if (allG && window.leafletMap) window.leafletMap.removeLayer(allG); allG = null; allPanel(); };
+    } catch (e) { say('ZONES: could not load saved zones (' + (e && e.message ? e.message : e) + ').'); }
+  }
+  async function showAll() {
+    if (allG) { allOff(); return; }
+    var fl = fields.filter(function(x) { return x && x.id && x.boundary; });
+    if (!fl.length) { say('ZONES: no fields with boundaries yet.'); return; }
+    var ab = document.getElementById('zoneAllBtn'); if (ab) { ab.style.color = '#00ffa3'; ab.style.borderColor = '#00ffa3'; }
+    say('ZONES: checking saved zones for ' + fl.length + ' fields...');
+    try {
+      var r = await supa.from('field_zones').select('field_id,mode,created_at').in('field_id', fl.map(function(x) { return x.id; })).order('created_at', { ascending: false });
+      if (r.error) throw new Error(r.error.message);
+      var info = {}; (r.data || []).forEach(function(x) { var o = info[x.field_id] = info[x.field_id] || { modes: [], latest: x.mode }; if (o.modes.indexOf(x.mode) < 0) o.modes.push(x.mode); });
+      var withZ = fl.filter(function(f) { return info[f.id]; });
+      if (!withZ.length) { allOff(); say('ZONES: none of your ' + fl.length + ' fields have saved zones yet. Open a field and tap ZONES to build one.'); return; }
+      var saved = allSelLoad(); allSel = {};
+      withZ.forEach(function(f) { var s = saved[f.id], o = info[f.id]; allSel[f.id] = { on: s ? !!s.on : true, mode: (s && o.modes.indexOf(s.mode) >= 0) ? s.mode : o.latest }; });
+      allCtx = { withZ: withZ, info: info, total: fl.length };
+      allPanel();
     } catch (e) { allOff(); say('ZONES: could not load saved zones (' + (e && e.message ? e.message : e) + ').'); }
   }
   window.runZones = run;
