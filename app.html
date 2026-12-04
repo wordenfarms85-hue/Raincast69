@@ -7223,7 +7223,7 @@ initAuth();
     }).join('');
     say('<b style="color:#fff;">SHOW SAVED ZONES</b> <span style="color:#00ffa3;">' + withZ.length + ' of ' + allCtx.total + ' fields have saved zones</span>'
       + '<div style="margin:4px 0;">Set all to: ' + ['crop', 'soil', 'blend'].map(function(m) { return allBtn('', MN[m], 'zaSet', ' data-m="' + m + '"'); }).join('') + '</div>'
-      + '<div style="color:#7ab8d4;margin-bottom:2px;">Tap fields on the map, or use the checkboxes.</div><div style="max-height:200px;overflow:auto;">' + rows + '</div>'
+      + '<div style="margin:3px 0;">' + scaleBtns() + '</div>' + '<div style="color:#7ab8d4;margin-bottom:2px;">Tap fields on the map, or use the checkboxes.</div><div style="max-height:200px;overflow:auto;">' + rows + '</div>'
       + '<div style="margin-top:4px;">' + allBtn('zaSel', 'SELECT ALL') + allBtn('zaNone', 'NONE') + allBtn('zaGo', 'SHOW') + allBtn('zaX', 'CLOSE') + '</div>');
     var bx = document.getElementById('zoneBox'); bx.setAttribute('data-all', '1');
     Array.prototype.forEach.call(bx.querySelectorAll('.zaC'), function(c) { c.onchange = function() { allSel[c.getAttribute('data-f')].on = c.checked; pickStyle(); }; });
@@ -7237,9 +7237,15 @@ initAuth();
     document.getElementById('zaSel').onclick = function() { setAll(true); };
     document.getElementById('zaNone').onclick = function() { setAll(false); };
     document.getElementById('zaX').onclick = function() { allOff(); };
+    document.getElementById('zaScaleF').onclick = function() { setShared(false); document.getElementById('zaScaleF').style.color = '#00ffa3'; document.getElementById('zaScaleF').style.borderColor = '#00ffa3'; var s2 = document.getElementById('zaScaleS'); s2.style.color = ''; s2.style.borderColor = ''; };
+    document.getElementById('zaScaleS').onclick = function() { setShared(true); document.getElementById('zaScaleS').style.color = '#00ffa3'; document.getElementById('zaScaleS').style.borderColor = '#00ffa3'; var s1 = document.getElementById('zaScaleF'); s1.style.color = ''; s1.style.borderColor = ''; };
     document.getElementById('zaGo').onclick = allDraw;
     allPick();
   }
+  var allShared = (function() { try { return localStorage.getItem('zoneAllShared') === '1'; } catch (e) { return false; } })();
+  function setShared(v) { allShared = v; try { localStorage.setItem('zoneAllShared', v ? '1' : '0'); } catch (e) {} }
+  function scaleBtns() { var on = ' style="color:#00ffa3;border-color:#00ffa3;"'; return 'Colors: ' + allBtn('zaScaleF', 'PER FIELD', '', allShared ? '' : on) + allBtn('zaScaleS', 'SHARED SCALE', '', allShared ? on : ''); }
+  var UN = { crop: { label: 'NDVI vs field avg', dec: 2, min: 0.03 }, soil: { label: 'pts darker than field avg', dec: 1, min: 0.5 }, blend: { label: 'SD vs field avg', dec: 2, min: 0.4 } };
   async function allDraw() {
     var sel = allCtx.withZ.filter(function(f) { return allSel[f.id].on; });
     var go = document.getElementById('zaGo');
@@ -7249,26 +7255,46 @@ initAuth();
       var r = await supa.from('field_zones').select('field_id,mode,k,stats,geojson,created_at').in('field_id', sel.map(function(x) { return x.id; })).order('created_at', { ascending: false });
       if (r.error) throw new Error(r.error.message);
       var pick = {}; (r.data || []).forEach(function(rec) { var s = allSel[rec.field_id]; if (s && rec.mode === s.mode && !pick[rec.field_id] && rec.geojson) pick[rec.field_id] = rec; });
+      var lims = {}, RN = 11;
+      if (allShared) ['crop', 'soil', 'blend'].forEach(function(m) {
+        var v = []; sel.forEach(function(f) { var rec = pick[f.id]; if (rec && rec.mode === m) (rec.stats || []).forEach(function(s) { if (typeof s.mean === 'number') v.push(Math.abs(s.mean)); }); });
+        if (v.length) { v.sort(function(a, b) { return a - b; }); lims[m] = Math.max(UN[m].min, v[Math.min(v.length - 1, Math.floor(0.95 * v.length))]); }
+      });
+      function sharedColor(m, val) { var rgb = ramp(m === 'soil' ? 'soil' : 'crop', RN), x = Math.max(-1, Math.min(1, val / lims[m])); return hex(rgb[Math.round((x + 1) / 2 * (RN - 1))]); }
       var g = L.featureGroup(), rows = '', n = 0, ac = 0;
       sel.forEach(function(f) {
         var rec = pick[f.id]; if (!rec) return;
-        var which = rec.mode === 'soil' ? 'soil' : 'crop', rgb = ramp(which, rec.k), nm = names(which, rec.k);
+        var m = rec.mode, which = m === 'soil' ? 'soil' : 'crop', rgb = ramp(which, rec.k), nm = names(which, rec.k), sh = allShared && lims[m];
         L.geoJSON(rec.geojson, {
-          style: function(ft) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1); return { color: '#0d1520', weight: 0.5, opacity: 0.3, fillColor: hex(rgb[i]), fillOpacity: opa }; },
-          onEachFeature: function(ft, ly) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1); ly.bindTooltip(f.name + ': ' + (nm[i] || ('Zone ' + (i + 1))) + (ft.properties.acres ? ' (' + Number(ft.properties.acres).toFixed(1) + ' ac)' : ''), { sticky: true }); }
+          style: function(ft) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1), mv = ft.properties.mean;
+            var fc = (sh && typeof mv === 'number') ? sharedColor(m, mv) : hex(rgb[i]);
+            return { color: '#0d1520', weight: 0.5, opacity: 0.3, fillColor: fc, fillOpacity: opa }; },
+          onEachFeature: function(ft, ly) { var i = Math.min(rgb.length - 1, (ft.properties.zone || 1) - 1), mv = ft.properties.mean;
+            ly.bindTooltip(f.name + ': ' + (nm[i] || ('Zone ' + (i + 1))) + (sh && typeof mv === 'number' ? ', ' + (mv >= 0 ? '+' : '') + mv.toFixed(UN[m].dec) + ' ' + UN[m].label : '') + (ft.properties.acres ? ' (' + Number(ft.properties.acres).toFixed(1) + ' ac)' : ''), { sticky: true }); }
         }).addTo(g);
         n++; ac += (rec.stats || []).reduce(function(s, x) { return s + (x.acres || 0); }, 0);
-        rows += '<div>' + f.name + ': ' + MN[rec.mode] + ', ' + ((rec.stats && rec.stats.length) || rec.k) + ' zones</div>';
+        rows += '<div>' + f.name + ': ' + MN[m] + ', ' + ((rec.stats && rec.stats.length) || rec.k) + ' zones</div>';
       });
       if (!n) { say('ZONES: nothing to draw for that selection.'); return; }
       clearAll(); pickOff(); if (allG && window.leafletMap) window.leafletMap.removeLayer(allG);
       g.addTo(window.leafletMap); allG = g;
       try { window.leafletMap.fitBounds(g.getBounds(), { padding: [30, 30] }); } catch (e) {}
-      say('<b style="color:#fff;">SAVED ZONES: ' + n + ' field' + (n === 1 ? '' : 's') + '</b> <span style="color:#00ffa3;">' + Math.round(ac) + ' ac</span><br><div style="max-height:140px;overflow:auto;">' + rows + '</div>'
+      var legend = '';
+      if (allShared) Object.keys(lims).forEach(function(m) {
+        var cols = ramp(m === 'soil' ? 'soil' : 'crop', RN).map(hex).join(','), lim = lims[m], d = UN[m].dec;
+        legend += '<div style="margin-top:5px;"><b>' + MN[m] + '</b>: ' + UN[m].label + '<div style="height:10px;border:1px solid #2a5278;background:linear-gradient(to right,' + cols + ');"></div>'
+          + '<div style="display:flex;justify-content:space-between;"><span>' + (m === 'soil' ? 'lighter ' : 'below ') + '-' + lim.toFixed(d) + '</span><span>field avg</span><span>' + (m === 'soil' ? 'darker ' : 'above ') + '+' + lim.toFixed(d) + '</span></div></div>';
+      });
+      say('<b style="color:#fff;">SAVED ZONES: ' + n + ' field' + (n === 1 ? '' : 's') + '</b> <span style="color:#00ffa3;">' + Math.round(ac) + ' ac</span><br>'
+        + '<div style="margin:3px 0;">' + scaleBtns() + '</div>'
+        + (allShared ? '<div style="color:#7ab8d4;">One scale for every field shown. Colors show how far a zone sits above or below its own field average, not absolute values.</div>' + legend : '<div style="color:#7ab8d4;">Colors rank zones within each field.</div>')
+        + '<div style="max-height:110px;overflow:auto;margin-top:3px;">' + rows + '</div>'
         + allBtn('zaEdit', 'CHANGE SELECTION') + allBtn('zaHide', 'HIDE ALL'));
       document.getElementById('zoneBox').setAttribute('data-all', '1');
       document.getElementById('zaHide').onclick = function() { allOff(); };
       document.getElementById('zaEdit').onclick = function() { if (allG && window.leafletMap) window.leafletMap.removeLayer(allG); allG = null; allPanel(); };
+      document.getElementById('zaScaleF').onclick = function() { setShared(false); allDraw(); };
+      document.getElementById('zaScaleS').onclick = function() { setShared(true); allDraw(); };
     } catch (e) { say('ZONES: could not load saved zones (' + (e && e.message ? e.message : e) + ').'); }
   }
   var qRun = false, qStop = false, qStat = '', lastSay = '';
