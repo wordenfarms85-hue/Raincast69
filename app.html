@@ -6815,8 +6815,9 @@ initAuth();
     var mc = document.createElement('canvas'); mc.width = W; mc.height = H; var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.beginPath();
     ring.forEach(function(c, i) { var px = (wx(c[0], z) - x0) * 256, py = (wy(c[1], z) - y0) * 256; if (i) mx.lineTo(px, py); else mx.moveTo(px, py); });
     mx.closePath(); mx.fill();
+    mx.lineWidth = 2.5; mx.strokeStyle = '#fff'; mx.stroke(); // bleed the mask ~1px past the drawn edge so zone color isn't clipped short of the boundary
     var md = mx.getImageData(0, 0, W, H).data, inM = new Uint8Array(W * H), nM = 0;
-    for (var i = 0, p = 0; i < md.length; i += 4, p++) if (md[i + 3] > 200) { inM[p] = 1; nM++; }
+    for (var i = 0, p = 0; i < md.length; i += 4, p++) if (md[i + 3] > 150) { inM[p] = 1; nM++; }
     var now = new Date(), day = 86400000, wins = [];
     for (var yr = now.getUTCFullYear(); yr >= 2019; yr--) for (var wk = 0; wk < 20; wk++) { var s0 = Date.UTC(yr, 2, 1) + wk * 14 * day, e0 = s0 + 14 * day; if (e0 > now.getTime()) continue; wins.push({ s: s0, e: e0, yr: yr }); }
     var crop = [], soil = [], done = 0, nxt = 0;
