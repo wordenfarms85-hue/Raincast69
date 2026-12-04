@@ -6685,26 +6685,38 @@ initAuth();
       mx.closePath(); mx.fill();
       var md = mx.getImageData(0, 0, W, H).data, inM = new Uint8Array(W * H), nM = 0;
       for (var i = 0, p = 0; i < md.length; i += 4, p++) if (md[i + 3] > 200) { inM[p] = 1; nM++; }
-      var now = new Date(), end0 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) + 86400000, day = 86400000, wins = [];
-      for (var k = 0; k < 12; k++) wins.push({ s: end0 - k * 28 * day - 14 * day, e: end0 - k * 28 * day });
-      var got = [];
-      for (var k2 = 0; k2 < wins.length; k2++) {
-        say('ZONES: reading date ' + (k2 + 1) + ' of ' + wins.length + ' for ' + f.name + '...');
-        try {
-          var sid = await reg(wins[k2].s, wins[k2].e); if (!sid) continue;
-          var gr = await grid(sid, g), s = 0, n = 0;
-          for (var q = 0; q < gr.length; q++) if (inM[q] && !isNaN(gr[q])) { s += gr[q]; n++; }
-          if (n / nM >= 0.6) got.push({ gr: gr, mean: s / n, t: wins[k2].e });
-        } catch (e) {}
-        if (!act() || act() !== f) { busy = false; clearAll(); return; }
+      var now = new Date(), day = 86400000, wins = [];
+      for (var yr = now.getUTCFullYear(); yr >= 2019; yr--) for (var wk = 0; wk < 15; wk++) { var s0 = Date.UTC(yr, 3, 1) + wk * 14 * day, e0 = s0 + 14 * day; if (e0 > now.getTime()) continue; wins.push({ s: s0, e: e0, yr: yr }); }
+      var got = [], done = 0, nxt = 0;
+      async function work() {
+        while (nxt < wins.length) {
+          var wi = wins[nxt++];
+          try {
+            var sid = await reg(wi.s, wi.e);
+            if (sid) {
+              var gr = await grid(sid, g), s = 0, n = 0;
+              for (var q = 0; q < gr.length; q++) if (inM[q] && !isNaN(gr[q])) { s += gr[q]; n++; }
+              if (n / nM >= 0.6 && s / n >= 0.25) {
+                var mean = s / n, an = new Int8Array(W * H).fill(-128);
+                for (var q2 = 0; q2 < gr.length; q2++) if (inM[q2] && !isNaN(gr[q2])) an[q2] = Math.max(-127, Math.min(127, Math.round((gr[q2] - mean) * 200)));
+                got.push({ an: an, mean: mean, yr: wi.yr });
+              }
+            }
+          } catch (e) {}
+          done++; say('ZONES: read ' + done + ' of ' + wins.length + ' dates (' + got.length + ' usable) for ' + f.name + '...');
+          if (act() !== f) return;
+        }
       }
-      var sel = got.filter(function(x) { return x.mean >= 0.25; }), note = '';
-      if (sel.length < 3) { sel = got; note = ' Few green dates found, so bare-soil dates are included.'; }
-      if (sel.length < 3) { say('ZONES: only ' + got.length + ' clear date(s) found for this field in the last year. Need at least 3. Try again later in the season.'); busy = false; return; }
-      var score = new Float32Array(W * H).fill(NaN), need = Math.ceil(sel.length / 2);
+      await Promise.all([work(), work(), work()]);
+      if (act() !== f) { busy = false; clearAll(); return; }
+      var sel = got, note = '';
+      if (sel.length < 3) { say('ZONES: only ' + got.length + ' clear crop-season date(s) found for this field since 2019. Need at least 3.'); busy = false; return; }
+      var yset = {}; sel.forEach(function(x) { yset[x.yr] = 1; });
+      var ykeys = Object.keys(yset).map(Number), yrsN = ykeys.length, yLo = Math.min.apply(null, ykeys), yHi = Math.max.apply(null, ykeys);
+      var score = new Float32Array(W * H).fill(NaN), need = Math.max(3, Math.ceil(sel.length * 0.35)), buf = [];
       for (var p2 = 0; p2 < inM.length; p2++) if (inM[p2]) {
-        var arr = []; for (var d = 0; d < sel.length; d++) { var v = sel[d].gr[p2]; if (!isNaN(v)) arr.push(v - sel[d].mean); }
-        if (arr.length >= need) score[p2] = median(arr);
+        buf.length = 0; for (var d = 0; d < sel.length; d++) { var av2 = sel[d].an[p2]; if (av2 !== -128) buf.push(av2 / 200); }
+        if (buf.length >= need) score[p2] = median(buf);
       }
       var sm = new Float32Array(W * H).fill(NaN);
       for (var y = 3; y < H - 3; y++) for (var x = 3; x < W - 3; x++) { var pp = y * W + x; if (isNaN(score[pp])) continue; var a = 0, c = 0;
@@ -6759,7 +6771,7 @@ initAuth();
       cur = { f: f, pts: pts };
       var rows = ''; for (var r = 4; r >= 0; r--) if (zc[r]) rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + COL[r] + ';margin-right:5px;"></span>' + NAMES[r] + ': ' + (zc[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (zs[r] / zc[r] >= 0 ? '+' : '') + (zs[r] / zc[r]).toFixed(2) + ' NDVI vs field avg</div>';
       var weak = spread < 0.04 ? '<div style="color:#fbbf24;margin-top:4px;">This field varies very little (typical spread ' + spread.toFixed(2) + ' NDVI). Zones may not mean much here.</div>' : '';
-      say('<b style="color:#fff;">' + f.name + ' ZONES (admin test)</b><br>Built from ' + sel.length + ' dates over the last year, 10 m imagery.' + note + rows + weak
+      say('<b style="color:#fff;">' + f.name + ' ZONES (admin test)</b><br>Built from ' + sel.length + ' clear crop-season dates across ' + yrsN + ' seasons (' + yLo + ' to ' + yHi + '), 10 m imagery.' + note + rows + weak
         + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently stronger or weaker, not why. Check them against what you know.</div>'
         + '<button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
       document.getElementById('zoneClose').onclick = clearAll;
