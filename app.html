@@ -6707,8 +6707,8 @@ initAuth();
         if (arr.length >= need) score[p2] = median(arr);
       }
       var sm = new Float32Array(W * H).fill(NaN);
-      for (var y = 1; y < H - 1; y++) for (var x = 1; x < W - 1; x++) { var pp = y * W + x; if (isNaN(score[pp])) continue; var a = 0, c = 0;
-        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var v2 = score[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm[pp] = a / c; }
+      for (var y = 3; y < H - 3; y++) for (var x = 3; x < W - 3; x++) { var pp = y * W + x; if (isNaN(score[pp])) continue; var a = 0, c = 0;
+        for (var dy = -3; dy <= 3; dy++) for (var dx = -3; dx <= 3; dx++) { var v2 = score[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm[pp] = a / c; }
       var vals = []; for (var p3 = 0; p3 < sm.length; p3++) if (!isNaN(sm[p3])) vals.push(sm[p3]);
       if (vals.length < 30) { say('ZONES: not enough clear pixels inside this field.'); busy = false; return; }
       var sv = vals.slice().sort(function(a, b) { return a - b; }), qv = function(p) { return sv[Math.min(sv.length - 1, Math.floor(p * sv.length))]; };
@@ -6719,6 +6719,13 @@ initAuth();
         for (var c2 = 0; c2 < 5; c2++) if (cn[c2]) cen[c2] = su[c2] / cn[c2]; cen.sort(function(a, b) { return a - b; }); }
       var zone = new Int8Array(W * H).fill(-1), zc = [0, 0, 0, 0, 0], zs = [0, 0, 0, 0, 0];
       for (var p4 = 0; p4 < sm.length; p4++) if (!isNaN(sm[p4])) { var b2 = 0, bd2 = 1e9; for (var c3 = 0; c3 < 5; c3++) { var d3 = Math.abs(sm[p4] - cen[c3]); if (d3 < bd2) { bd2 = d3; b2 = c3; } } zone[p4] = b2; zc[b2]++; zs[b2] += sm[p4]; }
+      for (var pass = 0; pass < 2; pass++) { var z2 = zone.slice();
+        for (var yz = 3; yz < H - 3; yz++) for (var xz = 3; xz < W - 3; xz++) { var pz = yz * W + xz; if (zone[pz] < 0) continue; var cnt = [0, 0, 0, 0, 0];
+          for (var ey = -3; ey <= 3; ey++) for (var ex = -3; ex <= 3; ex++) { var lz = zone[pz + ey * W + ex]; if (lz >= 0) cnt[lz]++; }
+          var bz = zone[pz]; for (var k5 = 0; k5 < 5; k5++) if (cnt[k5] > cnt[bz]) bz = k5; z2[pz] = bz; }
+        zone = z2; }
+      zc = [0, 0, 0, 0, 0]; zs = [0, 0, 0, 0, 0];
+      for (var p6 = 0; p6 < zone.length; p6++) if (zone[p6] >= 0) { zc[zone[p6]]++; zs[zone[p6]] += sm[p6]; }
       var ppx = 40075016.686 * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), acPx = ppx * ppx / 4046.8564, tot = zc.reduce(function(a, b) { return a + b; }, 0);
       var oc = document.createElement('canvas'); oc.width = W; oc.height = H; var ox = oc.getContext('2d'), im = ox.createImageData(W, H), rgb = [[215, 48, 39], [252, 141, 89], [254, 224, 139], [145, 207, 96], [26, 152, 80]];
       for (var p5 = 0; p5 < zone.length; p5++) if (zone[p5] >= 0) { var cc = rgb[zone[p5]]; im.data[p5 * 4] = cc[0]; im.data[p5 * 4 + 1] = cc[1]; im.data[p5 * 4 + 2] = cc[2]; im.data[p5 * 4 + 3] = 165; }
