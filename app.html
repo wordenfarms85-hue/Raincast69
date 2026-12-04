@@ -6628,7 +6628,7 @@ initAuth();
   });
 })();
 </script>
-<style id="zonesCss">.zone-ov{image-rendering:pixelated}#zoneBox{position:fixed;left:8px;bottom:34px;z-index:9998;max-width:340px;background:#0d1520;border:1px solid #b45309;color:#cfe8f5;font:11px/1.45 monospace;padding:8px 10px;border-radius:4px;display:none}#zoneBox button{background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font:10px monospace;padding:3px 7px;margin:5px 5px 0 0;cursor:pointer}</style>
+<style id="zonesCss">.zone-ov{image-rendering:auto}#zoneBox{position:fixed;left:8px;bottom:34px;z-index:9998;max-width:340px;background:#0d1520;border:1px solid #b45309;color:#cfe8f5;font:11px/1.45 monospace;padding:8px 10px;border-radius:4px;display:none}#zoneBox button{background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font:10px monospace;padding:3px 7px;margin:5px 5px 0 0;cursor:pointer}</style>
 <script id="zonesScript">
 (function(){
   var ov = null, mk = null, cur = null, busy = false;
@@ -6719,11 +6719,18 @@ initAuth();
         for (var c2 = 0; c2 < 5; c2++) if (cn[c2]) cen[c2] = su[c2] / cn[c2]; cen.sort(function(a, b) { return a - b; }); }
       var zone = new Int8Array(W * H).fill(-1), zc = [0, 0, 0, 0, 0], zs = [0, 0, 0, 0, 0];
       for (var p4 = 0; p4 < sm.length; p4++) if (!isNaN(sm[p4])) { var b2 = 0, bd2 = 1e9; for (var c3 = 0; c3 < 5; c3++) { var d3 = Math.abs(sm[p4] - cen[c3]); if (d3 < bd2) { bd2 = d3; b2 = c3; } } zone[p4] = b2; zc[b2]++; zs[b2] += sm[p4]; }
-      for (var pass = 0; pass < 2; pass++) { var z2 = zone.slice();
-        for (var yz = 3; yz < H - 3; yz++) for (var xz = 3; xz < W - 3; xz++) { var pz = yz * W + xz; if (zone[pz] < 0) continue; var cnt = [0, 0, 0, 0, 0];
-          for (var ey = -3; ey <= 3; ey++) for (var ex = -3; ex <= 3; ex++) { var lz = zone[pz + ey * W + ex]; if (lz >= 0) cnt[lz]++; }
-          var bz = zone[pz]; for (var k5 = 0; k5 < 5; k5++) if (cnt[k5] > cnt[bz]) bz = k5; z2[pz] = bz; }
-        zone = z2; }
+      function bl(src, r) {
+        var t = new Float32Array(W * H), o = new Float32Array(W * H), n = 2 * r + 1, s, row, add, sub, xb, yb;
+        for (yb = 0; yb < H; yb++) { row = yb * W; s = 0; for (xb = 0; xb <= r && xb < W; xb++) s += src[row + xb];
+          for (xb = 0; xb < W; xb++) { t[row + xb] = s / n; add = xb + r + 1; if (add < W) s += src[row + add]; sub = xb - r; if (sub >= 0) s -= src[row + sub]; } }
+        for (xb = 0; xb < W; xb++) { s = 0; for (yb = 0; yb <= r && yb < H; yb++) s += t[yb * W + xb];
+          for (yb = 0; yb < H; yb++) { o[yb * W + xb] = s / n; add = yb + r + 1; if (add < H) s += t[add * W + xb]; sub = yb - r; if (sub >= 0) s -= t[sub * W + xb]; } }
+        return o;
+      }
+      var lab = zone.slice(), bestv = new Float32Array(W * H).fill(-1);
+      for (var kz = 0; kz < 5; kz++) { var ind = new Float32Array(W * H); for (var pi = 0; pi < ind.length; pi++) ind[pi] = zone[pi] === kz ? 1 : 0;
+        var bb = bl(bl(ind, 5), 5); for (var pj = 0; pj < bb.length; pj++) if (zone[pj] >= 0 && bb[pj] > bestv[pj]) { bestv[pj] = bb[pj]; lab[pj] = kz; } }
+      zone = lab;
       zc = [0, 0, 0, 0, 0]; zs = [0, 0, 0, 0, 0];
       for (var p6 = 0; p6 < zone.length; p6++) if (zone[p6] >= 0) { zc[zone[p6]]++; zs[zone[p6]] += sm[p6]; }
       var ppx = 40075016.686 * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), acPx = ppx * ppx / 4046.8564, tot = zc.reduce(function(a, b) { return a + b; }, 0);
