@@ -6809,8 +6809,8 @@ initAuth();
   async function collect(f) {
     var ring = f.boundary.coordinates[0], minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
     ring.forEach(function(c) { minLon = Math.min(minLon, c[0]); maxLon = Math.max(maxLon, c[0]); minLat = Math.min(minLat, c[1]); maxLat = Math.max(maxLat, c[1]); });
-    var z = 14, x0, x1, y0, y1;
-    for (; z >= 11; z--) { x0 = Math.floor(wx(minLon, z)); x1 = Math.floor(wx(maxLon, z)); y0 = Math.floor(wy(maxLat, z)); y1 = Math.floor(wy(minLat, z)); if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 16) break; }
+    var z = 16, x0, x1, y0, y1; // z16 ~= 2m/px at this latitude; falls back toward z11 (~60m/px) only for very large fields
+    for (; z >= 11; z--) { x0 = Math.floor(wx(minLon, z)); x1 = Math.floor(wx(maxLon, z)); y0 = Math.floor(wy(maxLat, z)); y1 = Math.floor(wy(minLat, z)); if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 36) break; }
     var g = { z: z, x0: x0, y0: y0, nx: x1 - x0 + 1, ny: y1 - y0 + 1 }, W = g.nx * 256, H = g.ny * 256;
     var mc = document.createElement('canvas'); mc.width = W; mc.height = H; var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.beginPath();
     ring.forEach(function(c, i) { var px = (wx(c[0], z) - x0) * 256, py = (wy(c[1], z) - y0) * 256; if (i) mx.lineTo(px, py); else mx.moveTo(px, py); });
@@ -6894,12 +6894,13 @@ initAuth();
         for (yb = 0; yb < H; yb++) { o[yb * W + xb] = s / n; add = yb + r + 1; if (add < H) s += t[add * W + xb]; sub = yb - r; if (sub >= 0) s -= t[sub * W + xb]; } }
       return o;
     }
-    var blr = K >= 9 ? 3 : K >= 7 ? 4 : 5;
+    var ppx0 = 40075016.686 * Math.cos(((data.minLat + data.maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z));
+    var blrM = K >= 9 ? 22 : K >= 7 ? 30 : 37; // target smoothing footprint in meters, independent of the imagery grid's pixel size
+    var blr = Math.max(1, Math.round(blrM / ppx0));
     var lab = zone.slice(), bestv = new Float32Array(size).fill(-1), kz, ind, bb;
     for (kz = 0; kz < K; kz++) { ind = new Float32Array(size); for (i = 0; i < size; i++) ind[i] = zone[i] === kz ? 1 : 0;
       bb = bl(bl(ind, blr), blr); for (i = 0; i < size; i++) if (zone[i] >= 0 && bb[i] > bestv[i]) { bestv[i] = bb[i]; lab[i] = kz; } }
     zone = lab;
-    var ppx0 = 40075016.686 * Math.cos(((data.minLat + data.maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z));
     despeckle(zone, W, H, K, Math.max(12, Math.round(4046.8564 / (ppx0 * ppx0))));
     var zc = new Float64Array(K), zs = new Float64Array(K);
     for (p = 0; p < size; p++) if (zone[p] >= 0) { zc[zone[p]]++; zs[zone[p]] += sm[p]; }
