@@ -14,6 +14,8 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta name="description" content="Precision ag weather platform — multi-model forecasts, GDU tracking, soil moisture, spray windows, and analog year analysis.">
 <meta name="robots" content="noindex">
 <link rel="canonical" href="https://agricast.farm/app.html">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0d1520">
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: #0a0f1a; color: #e8f4ff; font-family: monospace; padding: 16px; font-size: 13px; min-height: 100vh; }
@@ -6666,6 +6668,69 @@ initAuth();
   }
   setInterval(check, 1500);
   setTimeout(check, 500);
+})();
+</script>
+<script id="pushScript">
+(function(){
+  // Admin-only push alerts (rain + NWS watches/warnings). Sender: Supabase edge function push-alerts, every 10 min.
+  var VAPID = 'BEk7n2gI7k6qQGAHEf8wGAT-AABudAKKTIkRDjdtrlEydMJrOa9NSCG_GcGeK3jzctr9CgIr5n-5ziUOqTSQwwg';
+  var supported = ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+  var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var standalone = (window.navigator.standalone === true) || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  var btn = null, reg = null, flashTimer = null;
+  function b64(u) { var p = '='.repeat((4 - u.length % 4) % 4), s = (u + p).replace(/-/g, '+').replace(/_/g, '/'), r = atob(s), a = new Uint8Array(r.length), i; for (i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+  function label(txt, flash) {
+    if (!btn) return;
+    if (flash) { btn.textContent = flash; clearTimeout(flashTimer); flashTimer = setTimeout(function() { label(txt); refresh(); }, 6000); return; }
+    btn.textContent = txt;
+  }
+  async function refresh() {
+    if (!btn) return;
+    if (!supported) { btn.textContent = isIOS && !standalone ? '\u{1F514} ADD TO HOME SCREEN FIRST' : '\u{1F515} PUSH NOT SUPPORTED'; return; }
+    try {
+      reg = reg || await navigator.serviceWorker.register('/sw.js');
+      var sub = await reg.pushManager.getSubscription();
+      btn.textContent = sub && Notification.permission === 'granted' ? '\u{1F514} PUSH ON' : '\u{1F515} PUSH OFF';
+      btn.style.color = sub && Notification.permission === 'granted' ? '#00ffa3' : '#7ab8d4';
+      if (sub && Notification.permission === 'granted') save(sub);
+    } catch (e) { btn.textContent = '\u{1F515} PUSH OFF'; }
+  }
+  async function save(sub) {
+    try {
+      if (typeof currentUser === 'undefined' || !currentUser) return;
+      var j = sub.toJSON();
+      await supa.from('push_subscriptions').upsert({ user_id: currentUser.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' });
+    } catch (e) { console.log('push save error', e); }
+  }
+  async function toggle() {
+    if (!supported) { label('', isIOS && !standalone ? 'ON IPHONE: SHARE > ADD TO HOME SCREEN, OPEN FROM THERE' : 'THIS BROWSER CANNOT DO PUSH'); return; }
+    try {
+      reg = reg || await navigator.serviceWorker.register('/sw.js');
+      var sub = await reg.pushManager.getSubscription();
+      if (sub && Notification.permission === 'granted') {
+        var ep = sub.endpoint; await sub.unsubscribe();
+        try { await supa.from('push_subscriptions').delete().eq('endpoint', ep); } catch (e) {}
+        refresh(); return;
+      }
+      var perm = await Notification.requestPermission();
+      if (perm !== 'granted') { label('', 'NOTIFICATIONS BLOCKED IN BROWSER SETTINGS'); return; }
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(VAPID) });
+      await save(sub);
+      refresh();
+    } catch (e) { label('', 'PUSH FAILED: ' + (e && e.message ? e.message : e)); }
+  }
+  function add() {
+    if (btn || !window.isAdmin) return;
+    var ab = document.getElementById('alertBtn'); if (!ab) return;
+    btn = document.createElement('button'); btn.id = 'pushBtn'; btn.title = 'Admin: rain and weather warning push alerts to this device';
+    btn.style.cssText = 'background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;margin-left:4px;';
+    btn.textContent = '\u{1F515} PUSH OFF'; btn.onclick = toggle;
+    ab.parentNode.insertBefore(btn, ab.nextSibling);
+    refresh();
+  }
+  function remove() { if (btn) { btn.remove(); btn = null; } }
+  window.addEventListener('agricast-admin', function(e) { if (e.detail && e.detail.admin) add(); else remove(); });
+  setInterval(function() { if (window.isAdmin) add(); else if (btn) remove(); }, 2000);
 })();
 </script>
 <script id="ndiScript">
