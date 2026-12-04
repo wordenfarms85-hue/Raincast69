@@ -6758,7 +6758,7 @@ initAuth();
   function stdOf(a) { var s = 0, n = 0, v; for (var i = 0; i < a.length; i++) { v = a[i]; if (!isNaN(v)) { s += v; n++; } } if (!n) return 1; var m = s / n, q = 0; for (i = 0; i < a.length; i++) { v = a[i]; if (!isNaN(v)) q += (v - m) * (v - m); } return Math.sqrt(q / n) || 1; }
 
   async function render(m) {
-    var f = data.f, W = data.W, H = data.H, g = data.g, z = g.z, inM = data.inM, S = SETS[m], size = W * H, i, p;
+    var f = data.f, W = data.W, H = data.H, g = data.g, z = g.z, inM = data.inM, S = setFor(m), size = W * H, i, p;
     mode = m; clearLayers();
     var score = new Float32Array(size).fill(NaN), unit;
     if (m === 'crop') { if (!data.sc) { panel('Not enough clear crop dates (' + data.nCrop + ') for crop zones. Need 3.'); return; } for (p = 0; p < size; p++) score[p] = data.sc[p]; unit = { k: 1, label: 'NDVI vs field avg', dec: 2 }; }
