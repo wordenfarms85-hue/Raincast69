@@ -6879,12 +6879,10 @@ initAuth();
             }
           }
         } catch (e) {}
-        done++; say('ZONES: read ' + done + ' of ' + wins.length + ' dates (' + crop.length + ' crop, ' + soil.length + ' bare-soil) for ' + f.name + '...');
-        if (act() !== f) return;
+        done++; if (act() === f) say('ZONES: read ' + done + ' of ' + wins.length + ' dates (' + crop.length + ' crop, ' + soil.length + ' bare-soil) for ' + f.name + '...');
       }
     }
     await Promise.all([work(), work(), work()]);
-    if (act() !== f) return null;
     var d = { f: f, g: g, W: W, H: H, inM: inM, nM: nM, minLat: minLat, maxLat: maxLat, nCrop: crop.length, nSoil: soil.length, yC: yrsOf(crop), yS: yrsOf(soil), sc: null, ss: null };
     if (crop.length >= 3) d.sc = medScore(crop, 1 / 200, W * H, inM);
     if (soil.length >= 3) d.ss = medScore(soil, 12, W * H, inM);
@@ -7052,7 +7050,7 @@ initAuth();
     };
   }
   async function run(force) {
-    if (busy) return; var f = act();
+    if (busy) { say('ZONES: still building another field. It keeps going in the background; tap ZONES again when it finishes.'); return; } var f = act();
     if (!f || !f.boundary) { say('ZONES: select a field with a boundary first.'); return; }
     busy = true; clearAll();
     var btn = document.getElementById('zoneBtn'); if (btn) { btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3'; }
@@ -7062,7 +7060,13 @@ initAuth();
         var rec = null; try { rec = await window.zoneDbLoad(f.id); } catch (e) {}
         if (rec && rec.geojson) { drawSaved(rec, f); busy = false; return; }
       }
-      if (!data || data.f !== f) { data = null; data = await collect(f); if (!data) { busy = false; clearAll(); return; } }
+      var zkey = f.id || f.name; window.zoneCache = window.zoneCache || {};
+      if ((!data || data.f !== f) && window.zoneCache[zkey]) { data = window.zoneCache[zkey]; data.f = f; delete window.zoneCache[zkey]; }
+      if (!data || data.f !== f) {
+        data = null; var dd = await collect(f); if (!dd) { busy = false; clearAll(); return; }
+        if (act() !== f) { window.zoneCache[zkey] = dd; busy = false; var bt = document.getElementById('zoneBtn'); if (bt) { bt.style.color = '#7ab8d4'; bt.style.borderColor = '#2a5278'; } return; } // user moved to another field: keep the finished build for when they come back
+        data = dd;
+      }
       await render(mode);
     } catch (e) { say('ZONES: something went wrong (' + (e && e.message ? e.message : e) + ').'); }
     busy = false;
