@@ -7252,7 +7252,7 @@ initAuth();
     if (!sel.length) { if (go) { go.textContent = 'PICK A FIELD'; setTimeout(function() { var g2 = document.getElementById('zaGo'); if (g2) g2.textContent = 'SHOW'; }, 1500); } return; }
     allSelSave(); if (go) go.textContent = 'LOADING...';
     try {
-      var r = await supa.from('field_zones').select('field_id,mode,k,stats,geojson,created_at').in('field_id', sel.map(function(x) { return x.id; })).order('created_at', { ascending: false });
+      var r = await supa.from('field_zones').select('field_id,mode,k,stats,geojson,created_at').in('field_id', sel.map(function(x) { return x.id; })).in('mode', (function() { var wantModes = []; sel.forEach(function(f) { var m = allSel[f.id].mode; if (wantModes.indexOf(m) < 0) wantModes.push(m); }); return wantModes; })()).order('created_at', { ascending: false });
       if (r.error) throw new Error(r.error.message);
       var pick = {}; (r.data || []).forEach(function(rec) { var s = allSel[rec.field_id]; if (s && rec.mode === s.mode && !pick[rec.field_id] && rec.geojson) pick[rec.field_id] = rec; });
       var lims = {}, RN = 11;
