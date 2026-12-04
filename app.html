@@ -6631,8 +6631,15 @@ initAuth();
 <style id="zonesCss">.zone-ov{image-rendering:auto}#zoneBox{position:fixed;left:8px;bottom:34px;z-index:9998;max-width:340px;background:#0d1520;border:1px solid #b45309;color:#cfe8f5;font:11px/1.45 monospace;padding:8px 10px;border-radius:4px;display:none}#zoneBox button{background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font:10px monospace;padding:3px 7px;margin:5px 5px 0 0;cursor:pointer}</style>
 <script id="zonesScript">
 (function(){
-  var ov = null, mk = null, cur = null, busy = false;
-  var COL = ['#d73027', '#fc8d59', '#fee08b', '#91cf60', '#1a9850'], NAMES = ['Lowest', 'Low', 'Mid', 'High', 'Highest'];
+  var ov = null, mk = null, cur = null, busy = false, mode = 'crop', data = null;
+  var SETS = {
+    crop: { rgb: [[215,48,39],[252,141,89],[254,224,139],[145,207,96],[26,152,80]], names: ['Lowest','Low','Mid','High','Highest'], title: 'CROP' },
+    soil: { rgb: [[232,211,162],[207,174,114],[166,124,74],[122,82,48],[74,47,26]], names: ['Lightest','Light','Medium','Dark','Darkest'], title: 'SOIL COLOR' },
+    blend: { rgb: [[215,48,39],[252,141,89],[254,224,139],[145,207,96],[26,152,80]], names: ['Lowest','Low','Mid','High','Highest'], title: 'BLEND' }
+  };
+  var NDVI = { assets: 'assets=B04&assets=B08', expr: '(B08-B04)/(B08+B04)', rescale: '-0.2,0.8', lo: -0.2, hi: 0.8 };
+  var BRT = { assets: 'assets=B04&assets=B11', expr: '(B04+B11)/2', rescale: '0,5000', lo: 0, hi: 5000 };
+  function hex(c) { return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; }
   function act() { return (typeof activeField === 'number' && activeField >= 0 && typeof fields !== 'undefined' && fields[activeField]) ? fields[activeField] : null; }
   function wx(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
   function wy(lat, z) { var r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z); }
@@ -6640,9 +6647,9 @@ initAuth();
   function latOf(y, z) { var n = Math.PI - 2 * Math.PI * y / Math.pow(2, z); return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))); }
   function box() { var b = document.getElementById('zoneBox'); if (!b) { b = document.createElement('div'); b.id = 'zoneBox'; document.body.appendChild(b); } return b; }
   function say(html) { var b = box(); b.style.display = 'block'; b.innerHTML = html; }
+  function clearLayers() { if (window.leafletMap) { if (ov) window.leafletMap.removeLayer(ov); if (mk) window.leafletMap.removeLayer(mk); } ov = null; mk = null; }
   function clearAll() {
-    if (window.leafletMap) { if (ov) window.leafletMap.removeLayer(ov); if (mk) window.leafletMap.removeLayer(mk); }
-    ov = null; mk = null; cur = null; var b = document.getElementById('zoneBox'); if (b) b.style.display = 'none';
+    clearLayers(); cur = null; var b = document.getElementById('zoneBox'); if (b) b.style.display = 'none';
     var t = document.getElementById('zoneBtn'); if (t) { t.style.color = '#7ab8d4'; t.style.borderColor = '#2a5278'; }
   }
   async function reg(s, e) {
@@ -6654,141 +6661,195 @@ initAuth();
     var r = await fetch('https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     var d = await r.json(); return d.searchid || null;
   }
-  async function grid(sid, g) {
+  async function grid(sid, g, sp) {
     var W = g.nx * 256, H = g.ny * 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     var cx = cv.getContext('2d', { willReadFrequently: true }), jobs = [];
     for (var ty = 0; ty < g.ny; ty++) for (var tx = 0; tx < g.nx; tx++) (function(tx, ty) {
       var u = 'https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + sid + '/tiles/WebMercatorQuad/' + g.z + '/' + (g.x0 + tx) + '/' + (g.y0 + ty)
-        + '@1x.png?collection=sentinel-2-l2a&assets=B04&assets=B08&expression=' + encodeURIComponent('(B08-B04)/(B08+B04)') + '&asset_as_band=true&rescale=-0.2,0.8&pixel_selection=first';
+        + '@1x.png?collection=sentinel-2-l2a&' + sp.assets + '&expression=' + encodeURIComponent(sp.expr) + '&asset_as_band=true&rescale=' + sp.rescale + '&pixel_selection=first';
       jobs.push(fetch(u).then(function(r) { return r.ok ? r.blob() : null; }).then(function(b) { return b ? createImageBitmap(b) : null; })
         .then(function(bm) { if (bm) cx.drawImage(bm, tx * 256, ty * 256); }).catch(function() {}));
     })(tx, ty);
     await Promise.all(jobs);
     var d = cx.getImageData(0, 0, W, H).data, out = new Float32Array(W * H);
-    for (var i = 0, p = 0; i < d.length; i += 4, p++) out[p] = d[i + 3] > 0 ? d[i] / 255 - 0.2 : NaN;
+    for (var i = 0, p = 0; i < d.length; i += 4, p++) out[p] = d[i + 3] > 0 ? d[i] / 255 * (sp.hi - sp.lo) + sp.lo : NaN;
     return out;
   }
   function median(a) { a.sort(function(x, y) { return x - y; }); var n = a.length; return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2; }
+  function medScore(list, scale, size, inM) {
+    var sc = new Float32Array(size).fill(NaN), need = Math.max(3, Math.ceil(list.length * 0.35)), buf = [];
+    for (var p = 0; p < size; p++) if (inM[p]) {
+      buf.length = 0; for (var d = 0; d < list.length; d++) { var a = list[d].an[p]; if (a !== -128) buf.push(a * scale); }
+      if (buf.length >= need) sc[p] = median(buf);
+    }
+    return sc;
+  }
+  function yrsOf(list) { var s = {}; list.forEach(function(x) { s[x.yr] = 1; }); var k = Object.keys(s).map(Number); return k.length ? { n: k.length, lo: Math.min.apply(null, k), hi: Math.max.apply(null, k) } : { n: 0, lo: 0, hi: 0 }; }
+
+  async function collect(f) {
+    var ring = f.boundary.coordinates[0], minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
+    ring.forEach(function(c) { minLon = Math.min(minLon, c[0]); maxLon = Math.max(maxLon, c[0]); minLat = Math.min(minLat, c[1]); maxLat = Math.max(maxLat, c[1]); });
+    var z = 14, x0, x1, y0, y1;
+    for (; z >= 11; z--) { x0 = Math.floor(wx(minLon, z)); x1 = Math.floor(wx(maxLon, z)); y0 = Math.floor(wy(maxLat, z)); y1 = Math.floor(wy(minLat, z)); if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 16) break; }
+    var g = { z: z, x0: x0, y0: y0, nx: x1 - x0 + 1, ny: y1 - y0 + 1 }, W = g.nx * 256, H = g.ny * 256;
+    var mc = document.createElement('canvas'); mc.width = W; mc.height = H; var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.beginPath();
+    ring.forEach(function(c, i) { var px = (wx(c[0], z) - x0) * 256, py = (wy(c[1], z) - y0) * 256; if (i) mx.lineTo(px, py); else mx.moveTo(px, py); });
+    mx.closePath(); mx.fill();
+    var md = mx.getImageData(0, 0, W, H).data, inM = new Uint8Array(W * H), nM = 0;
+    for (var i = 0, p = 0; i < md.length; i += 4, p++) if (md[i + 3] > 200) { inM[p] = 1; nM++; }
+    var now = new Date(), day = 86400000, wins = [];
+    for (var yr = now.getUTCFullYear(); yr >= 2019; yr--) for (var wk = 0; wk < 20; wk++) { var s0 = Date.UTC(yr, 2, 1) + wk * 14 * day, e0 = s0 + 14 * day; if (e0 > now.getTime()) continue; wins.push({ s: s0, e: e0, yr: yr }); }
+    var crop = [], soil = [], done = 0, nxt = 0;
+    async function work() {
+      while (nxt < wins.length) {
+        var wi = wins[nxt++];
+        try {
+          var sid = await reg(wi.s, wi.e);
+          if (sid) {
+            var gr = await grid(sid, g, NDVI), s = 0, n = 0, q;
+            for (q = 0; q < gr.length; q++) if (inM[q] && !isNaN(gr[q])) { s += gr[q]; n++; }
+            if (n / nM >= 0.6) {
+              var mean = s / n;
+              if (mean >= 0.25) {
+                var an = new Int8Array(W * H).fill(-128);
+                for (q = 0; q < gr.length; q++) if (inM[q] && !isNaN(gr[q])) an[q] = Math.max(-127, Math.min(127, Math.round((gr[q] - mean) * 200)));
+                crop.push({ an: an, yr: wi.yr });
+              } else if (mean >= 0.03 && mean < 0.15) {
+                var br = await grid(sid, g, BRT), bs = 0, bn = 0;
+                for (q = 0; q < br.length; q++) if (inM[q] && !isNaN(br[q])) { bs += br[q]; bn++; }
+                if (bn / nM >= 0.6 && bs / bn < 3800) {
+                  var bm = bs / bn, an2 = new Int8Array(W * H).fill(-128);
+                  for (q = 0; q < br.length; q++) if (inM[q] && !isNaN(br[q])) an2[q] = Math.max(-127, Math.min(127, Math.round((br[q] - bm) / 12)));
+                  soil.push({ an: an2, yr: wi.yr });
+                }
+              }
+            }
+          }
+        } catch (e) {}
+        done++; say('ZONES: read ' + done + ' of ' + wins.length + ' dates (' + crop.length + ' crop, ' + soil.length + ' bare-soil) for ' + f.name + '...');
+        if (act() !== f) return;
+      }
+    }
+    await Promise.all([work(), work(), work()]);
+    if (act() !== f) return null;
+    var d = { f: f, g: g, W: W, H: H, inM: inM, nM: nM, minLat: minLat, maxLat: maxLat, nCrop: crop.length, nSoil: soil.length, yC: yrsOf(crop), yS: yrsOf(soil), sc: null, ss: null };
+    if (crop.length >= 3) d.sc = medScore(crop, 1 / 200, W * H, inM);
+    if (soil.length >= 3) d.ss = medScore(soil, 12, W * H, inM);
+    return d;
+  }
+
+  function stdOf(a) { var s = 0, n = 0, v; for (var i = 0; i < a.length; i++) { v = a[i]; if (!isNaN(v)) { s += v; n++; } } if (!n) return 1; var m = s / n, q = 0; for (i = 0; i < a.length; i++) { v = a[i]; if (!isNaN(v)) q += (v - m) * (v - m); } return Math.sqrt(q / n) || 1; }
+
+  async function render(m) {
+    var f = data.f, W = data.W, H = data.H, g = data.g, z = g.z, inM = data.inM, S = SETS[m], size = W * H, i, p;
+    mode = m; clearLayers();
+    var score = new Float32Array(size).fill(NaN), unit;
+    if (m === 'crop') { if (!data.sc) { panel('Not enough clear crop dates (' + data.nCrop + ') for crop zones. Need 3.'); return; } for (p = 0; p < size; p++) score[p] = data.sc[p]; unit = { k: 1, label: 'NDVI vs field avg', dec: 2 }; }
+    else if (m === 'soil') { if (!data.ss) { panel('Not enough bare-soil dates (' + data.nSoil + ') for soil color zones. Need 3.'); return; } for (p = 0; p < size; p++) score[p] = -data.ss[p]; unit = { k: 0.01, label: 'pts darker than field avg (reflectance)', dec: 1 }; }
+    else { if (!data.sc || !data.ss) { panel('Blend needs both crop dates (' + data.nCrop + ') and bare-soil dates (' + data.nSoil + '), at least 3 of each.'); return; }
+      var sdC = stdOf(data.sc), sdS = stdOf(data.ss);
+      for (p = 0; p < size; p++) if (!isNaN(data.sc[p]) && !isNaN(data.ss[p])) score[p] = (data.sc[p] / sdC - data.ss[p] / sdS) / 2; unit = { k: 1, label: 'SD vs field avg', dec: 2 }; }
+    say('ZONES: drawing ' + S.title.toLowerCase() + ' zones...');
+    await new Promise(function(r) { setTimeout(r, 30); });
+    var sm = new Float32Array(size).fill(NaN), y, x, dy, dx, a, c, v2, pp;
+    for (y = 3; y < H - 3; y++) for (x = 3; x < W - 3; x++) { pp = y * W + x; if (isNaN(score[pp])) continue; a = 0; c = 0;
+      for (dy = -3; dy <= 3; dy++) for (dx = -3; dx <= 3; dx++) { v2 = score[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm[pp] = a / c; }
+    var vals = []; for (p = 0; p < size; p++) if (!isNaN(sm[p])) vals.push(sm[p]);
+    if (vals.length < 30) { panel('Not enough clear pixels inside this field for ' + S.title.toLowerCase() + ' zones.'); return; }
+    var sv = vals.slice().sort(function(a, b) { return a - b; }), qv = function(q) { return sv[Math.min(sv.length - 1, Math.floor(q * sv.length))]; };
+    var spread = qv(0.9) - qv(0.1), cen = [qv(0.1), qv(0.3), qv(0.5), qv(0.7), qv(0.9)], it, su, cn, m2, bi, bd, cI, dd, c2;
+    for (it = 0; it < 25; it++) { su = [0,0,0,0,0]; cn = [0,0,0,0,0];
+      for (m2 = 0; m2 < vals.length; m2++) { bi = 0; bd = 1e9; for (cI = 0; cI < 5; cI++) { dd = Math.abs(vals[m2] - cen[cI]); if (dd < bd) { bd = dd; bi = cI; } } su[bi] += vals[m2]; cn[bi]++; }
+      for (c2 = 0; c2 < 5; c2++) if (cn[c2]) cen[c2] = su[c2] / cn[c2]; cen.sort(function(a, b) { return a - b; }); }
+    var zone = new Int8Array(size).fill(-1), b2, bd2, c3, d3;
+    for (p = 0; p < size; p++) if (!isNaN(sm[p])) { b2 = 0; bd2 = 1e9; for (c3 = 0; c3 < 5; c3++) { d3 = Math.abs(sm[p] - cen[c3]); if (d3 < bd2) { bd2 = d3; b2 = c3; } } zone[p] = b2; }
+    function bl(src, r) {
+      var t = new Float32Array(size), o = new Float32Array(size), n = 2 * r + 1, s, row, add, sub, xb, yb;
+      for (yb = 0; yb < H; yb++) { row = yb * W; s = 0; for (xb = 0; xb <= r && xb < W; xb++) s += src[row + xb];
+        for (xb = 0; xb < W; xb++) { t[row + xb] = s / n; add = xb + r + 1; if (add < W) s += src[row + add]; sub = xb - r; if (sub >= 0) s -= src[row + sub]; } }
+      for (xb = 0; xb < W; xb++) { s = 0; for (yb = 0; yb <= r && yb < H; yb++) s += t[yb * W + xb];
+        for (yb = 0; yb < H; yb++) { o[yb * W + xb] = s / n; add = yb + r + 1; if (add < H) s += t[add * W + xb]; sub = yb - r; if (sub >= 0) s -= t[sub * W + xb]; } }
+      return o;
+    }
+    var lab = zone.slice(), bestv = new Float32Array(size).fill(-1), kz, ind, bb;
+    for (kz = 0; kz < 5; kz++) { ind = new Float32Array(size); for (i = 0; i < size; i++) ind[i] = zone[i] === kz ? 1 : 0;
+      bb = bl(bl(ind, 5), 5); for (i = 0; i < size; i++) if (zone[i] >= 0 && bb[i] > bestv[i]) { bestv[i] = bb[i]; lab[i] = kz; } }
+    zone = lab;
+    var zc = [0,0,0,0,0], zs = [0,0,0,0,0];
+    for (p = 0; p < size; p++) if (zone[p] >= 0) { zc[zone[p]]++; zs[zone[p]] += sm[p]; }
+    var tot = zc.reduce(function(a, b) { return a + b; }, 0);
+    var ppx = 40075016.686 * Math.cos(((data.minLat + data.maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), acPx = ppx * ppx / 4046.8564;
+    var oc = document.createElement('canvas'); oc.width = W; oc.height = H; var ox = oc.getContext('2d'), im = ox.createImageData(W, H), cc;
+    for (p = 0; p < size; p++) if (zone[p] >= 0) { cc = S.rgb[zone[p]]; im.data[p * 4] = cc[0]; im.data[p * 4 + 1] = cc[1]; im.data[p * 4 + 2] = cc[2]; im.data[p * 4 + 3] = 165; }
+    ox.putImageData(im, 0, 0);
+    var bounds = [[latOf(g.y0 + g.ny, z), lonOf(g.x0, z)], [latOf(g.y0, z), lonOf(g.x0 + g.nx, z)]];
+    ov = L.imageOverlay(oc.toDataURL('image/png'), bounds, { opacity: 0.8, interactive: false, className: 'zone-ov' }).addTo(window.leafletMap);
+    var N = Math.max(10, Math.min(25, Math.round(tot * acPx / 6))), pts = [], zi, cand, yy, xx, pq, cntZ, pick, step, pool, best, bdist;
+    for (zi = 0; zi < 5; zi++) {
+      if (!zc[zi]) continue; cand = [];
+      for (yy = 3; yy < H - 3; yy++) for (xx = 3; xx < W - 3; xx++) { pq = yy * W + xx; if (zone[pq] !== zi) continue;
+        if (zone[pq - 3] < 0 || zone[pq + 3] < 0 || zone[pq - 3 * W] < 0 || zone[pq + 3 * W] < 0) continue; if ((xx + yy) % 2) continue; cand.push([xx, yy, sm[pq]]); }
+      if (!cand.length) continue; cntZ = Math.max(2, Math.round(N * zc[zi] / tot)); pick = [];
+      cand.sort(function(a, b) { return Math.abs(a[2] - cen[zi]) - Math.abs(b[2] - cen[zi]); }); pick.push(cand[0]);
+      step = Math.max(1, Math.floor(cand.length / 500)); pool = cand.filter(function(_, i2) { return i2 % step === 0; });
+      while (pick.length < cntZ && pick.length < pool.length) { best = null; bdist = -1;
+        pool.forEach(function(cd) { var mn = 1e12; pick.forEach(function(pk) { var ddx = cd[0] - pk[0], ddy = cd[1] - pk[1]; mn = Math.min(mn, ddx * ddx + ddy * ddy); }); if (mn > bdist) { bdist = mn; best = cd; } });
+        if (!best) break; pick.push(best); }
+      pick.forEach(function(pk, i3) { pts.push({ z: zi, n: i3 + 1, lat: latOf(g.y0 + (pk[1] + 0.5) / 256, z), lon: lonOf(g.x0 + (pk[0] + 0.5) / 256, z) }); });
+    }
+    mk = L.layerGroup();
+    pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: hex(S.rgb[pt.z]), fillOpacity: 1 }).bindTooltip(S.names[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
+    mk.addTo(window.leafletMap);
+    cur = { f: f, pts: pts };
+    var rows = '', r, mv;
+    for (r = 4; r >= 0; r--) if (zc[r]) { mv = zs[r] / zc[r] * unit.k; rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + hex(S.rgb[r]) + ';margin-right:5px;"></span>' + S.names[r] + ': ' + (zc[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (mv >= 0 ? '+' : '') + mv.toFixed(unit.dec) + ' ' + unit.label + '</div>'; }
+    var weak = (m === 'crop' && spread < 0.04) ? 'This field varies very little in crop vigor (typical spread ' + spread.toFixed(2) + ' NDVI). Zones may not mean much here.'
+      : (m === 'soil' && spread < 150) ? 'Soil brightness varies very little across this field. Zones may not mean much here.' : '';
+    var info = m === 'crop' ? data.nCrop + ' clear crop-season dates across ' + data.yC.n + ' seasons (' + data.yC.lo + ' to ' + data.yC.hi + ')'
+      : m === 'soil' ? data.nSoil + ' bare-soil dates across ' + data.yS.n + ' seasons (' + data.yS.lo + ' to ' + data.yS.hi + '), snow and wet dates screened out'
+      : data.nCrop + ' crop dates and ' + data.nSoil + ' bare-soil dates. Lighter soil counts as lower, darker as higher; that is an assumption, not a measurement';
+    var btn = function(id, label, on) { return '<button id="' + id + '" style="' + (on ? 'color:#00ffa3;border-color:#00ffa3;' : '') + '">' + label + '</button>'; };
+    say('<b style="color:#fff;">' + f.name + ' ZONES: ' + S.title + ' (admin test)</b><br>' + info + ', 10 m imagery.' + rows
+      + (weak ? '<div style="color:#fbbf24;margin-top:4px;">' + weak + '</div>' : '')
+      + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently different, not why. Check them against what you know.</div>'
+      + btn('zmCrop', 'CROP', m === 'crop') + btn('zmSoil', 'SOIL COLOR', m === 'soil') + btn('zmBlend', 'BLEND', m === 'blend') + '<br>'
+      + '<button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
+    document.getElementById('zmCrop').onclick = function() { render('crop'); };
+    document.getElementById('zmSoil').onclick = function() { render('soil'); };
+    document.getElementById('zmBlend').onclick = function() { render('blend'); };
+    document.getElementById('zoneClose').onclick = clearAll;
+    document.getElementById('zoneCsv').onclick = function() {
+      var hdr = 'Field,Lat,Lon,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC', lines = [hdr];
+      pts.slice().sort(function(a, b) { return a.z - b.z || a.n - b.n; }).forEach(function(pt) { lines.push('"' + String(f.name).replace(/"/g, '""') + '",' + pt.lat.toFixed(6) + ',' + pt.lon.toFixed(6) + ',,,,,,,,,,,'); });
+      var bl2 = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), an = document.createElement('a');
+      an.href = URL.createObjectURL(bl2); an.download = String(f.name).replace(/[^\w\- ]+/g, '') + ' ' + S.title.toLowerCase() + ' sample points.csv'; document.body.appendChild(an); an.click(); an.remove();
+    };
+  }
+  function panel(msg) {
+    var btn = function(id, label, on) { return '<button id="' + id + '" style="' + (on ? 'color:#00ffa3;border-color:#00ffa3;' : '') + '">' + label + '</button>'; };
+    say('<b style="color:#fff;">' + data.f.name + ' ZONES (admin test)</b><br>' + msg + '<br>' + btn('zmCrop', 'CROP', mode === 'crop') + btn('zmSoil', 'SOIL COLOR', mode === 'soil') + btn('zmBlend', 'BLEND', mode === 'blend') + '<button id="zoneClose">CLOSE</button>');
+    document.getElementById('zmCrop').onclick = function() { render('crop'); };
+    document.getElementById('zmSoil').onclick = function() { render('soil'); };
+    document.getElementById('zmBlend').onclick = function() { render('blend'); };
+    document.getElementById('zoneClose').onclick = clearAll;
+  }
   async function run() {
     if (busy) return; var f = act();
     if (!f || !f.boundary) { say('ZONES: select a field with a boundary first.'); return; }
     busy = true; clearAll();
     var btn = document.getElementById('zoneBtn'); if (btn) { btn.style.color = '#00ffa3'; btn.style.borderColor = '#00ffa3'; }
     try {
-      var ring = f.boundary.coordinates[0], minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
-      ring.forEach(function(c) { minLon = Math.min(minLon, c[0]); maxLon = Math.max(maxLon, c[0]); minLat = Math.min(minLat, c[1]); maxLat = Math.max(maxLat, c[1]); });
-      var z = 14, x0, x1, y0, y1;
-      for (; z >= 11; z--) { x0 = Math.floor(wx(minLon, z)); x1 = Math.floor(wx(maxLon, z)); y0 = Math.floor(wy(maxLat, z)); y1 = Math.floor(wy(minLat, z)); if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 16) break; }
-      var g = { z: z, x0: x0, y0: y0, nx: x1 - x0 + 1, ny: y1 - y0 + 1 }, W = g.nx * 256, H = g.ny * 256;
-      var mc = document.createElement('canvas'); mc.width = W; mc.height = H; var mx = mc.getContext('2d'); mx.fillStyle = '#fff'; mx.beginPath();
-      ring.forEach(function(c, i) { var px = (wx(c[0], z) - x0) * 256, py = (wy(c[1], z) - y0) * 256; if (i) mx.lineTo(px, py); else mx.moveTo(px, py); });
-      mx.closePath(); mx.fill();
-      var md = mx.getImageData(0, 0, W, H).data, inM = new Uint8Array(W * H), nM = 0;
-      for (var i = 0, p = 0; i < md.length; i += 4, p++) if (md[i + 3] > 200) { inM[p] = 1; nM++; }
-      var now = new Date(), day = 86400000, wins = [];
-      for (var yr = now.getUTCFullYear(); yr >= 2019; yr--) for (var wk = 0; wk < 15; wk++) { var s0 = Date.UTC(yr, 3, 1) + wk * 14 * day, e0 = s0 + 14 * day; if (e0 > now.getTime()) continue; wins.push({ s: s0, e: e0, yr: yr }); }
-      var got = [], done = 0, nxt = 0;
-      async function work() {
-        while (nxt < wins.length) {
-          var wi = wins[nxt++];
-          try {
-            var sid = await reg(wi.s, wi.e);
-            if (sid) {
-              var gr = await grid(sid, g), s = 0, n = 0;
-              for (var q = 0; q < gr.length; q++) if (inM[q] && !isNaN(gr[q])) { s += gr[q]; n++; }
-              if (n / nM >= 0.6 && s / n >= 0.25) {
-                var mean = s / n, an = new Int8Array(W * H).fill(-128);
-                for (var q2 = 0; q2 < gr.length; q2++) if (inM[q2] && !isNaN(gr[q2])) an[q2] = Math.max(-127, Math.min(127, Math.round((gr[q2] - mean) * 200)));
-                got.push({ an: an, mean: mean, yr: wi.yr });
-              }
-            }
-          } catch (e) {}
-          done++; say('ZONES: read ' + done + ' of ' + wins.length + ' dates (' + got.length + ' usable) for ' + f.name + '...');
-          if (act() !== f) return;
-        }
-      }
-      await Promise.all([work(), work(), work()]);
-      if (act() !== f) { busy = false; clearAll(); return; }
-      var sel = got, note = '';
-      if (sel.length < 3) { say('ZONES: only ' + got.length + ' clear crop-season date(s) found for this field since 2019. Need at least 3.'); busy = false; return; }
-      var yset = {}; sel.forEach(function(x) { yset[x.yr] = 1; });
-      var ykeys = Object.keys(yset).map(Number), yrsN = ykeys.length, yLo = Math.min.apply(null, ykeys), yHi = Math.max.apply(null, ykeys);
-      var score = new Float32Array(W * H).fill(NaN), need = Math.max(3, Math.ceil(sel.length * 0.35)), buf = [];
-      for (var p2 = 0; p2 < inM.length; p2++) if (inM[p2]) {
-        buf.length = 0; for (var d = 0; d < sel.length; d++) { var av2 = sel[d].an[p2]; if (av2 !== -128) buf.push(av2 / 200); }
-        if (buf.length >= need) score[p2] = median(buf);
-      }
-      var sm = new Float32Array(W * H).fill(NaN);
-      for (var y = 3; y < H - 3; y++) for (var x = 3; x < W - 3; x++) { var pp = y * W + x; if (isNaN(score[pp])) continue; var a = 0, c = 0;
-        for (var dy = -3; dy <= 3; dy++) for (var dx = -3; dx <= 3; dx++) { var v2 = score[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm[pp] = a / c; }
-      var vals = []; for (var p3 = 0; p3 < sm.length; p3++) if (!isNaN(sm[p3])) vals.push(sm[p3]);
-      if (vals.length < 30) { say('ZONES: not enough clear pixels inside this field.'); busy = false; return; }
-      var sv = vals.slice().sort(function(a, b) { return a - b; }), qv = function(p) { return sv[Math.min(sv.length - 1, Math.floor(p * sv.length))]; };
-      var spread = qv(0.9) - qv(0.1);
-      var cen = [qv(0.1), qv(0.3), qv(0.5), qv(0.7), qv(0.9)];
-      for (var it = 0; it < 25; it++) { var su = [0, 0, 0, 0, 0], cn = [0, 0, 0, 0, 0];
-        for (var m = 0; m < vals.length; m++) { var bi = 0, bd = 1e9; for (var cI = 0; cI < 5; cI++) { var dd = Math.abs(vals[m] - cen[cI]); if (dd < bd) { bd = dd; bi = cI; } } su[bi] += vals[m]; cn[bi]++; }
-        for (var c2 = 0; c2 < 5; c2++) if (cn[c2]) cen[c2] = su[c2] / cn[c2]; cen.sort(function(a, b) { return a - b; }); }
-      var zone = new Int8Array(W * H).fill(-1), zc = [0, 0, 0, 0, 0], zs = [0, 0, 0, 0, 0];
-      for (var p4 = 0; p4 < sm.length; p4++) if (!isNaN(sm[p4])) { var b2 = 0, bd2 = 1e9; for (var c3 = 0; c3 < 5; c3++) { var d3 = Math.abs(sm[p4] - cen[c3]); if (d3 < bd2) { bd2 = d3; b2 = c3; } } zone[p4] = b2; zc[b2]++; zs[b2] += sm[p4]; }
-      function bl(src, r) {
-        var t = new Float32Array(W * H), o = new Float32Array(W * H), n = 2 * r + 1, s, row, add, sub, xb, yb;
-        for (yb = 0; yb < H; yb++) { row = yb * W; s = 0; for (xb = 0; xb <= r && xb < W; xb++) s += src[row + xb];
-          for (xb = 0; xb < W; xb++) { t[row + xb] = s / n; add = xb + r + 1; if (add < W) s += src[row + add]; sub = xb - r; if (sub >= 0) s -= src[row + sub]; } }
-        for (xb = 0; xb < W; xb++) { s = 0; for (yb = 0; yb <= r && yb < H; yb++) s += t[yb * W + xb];
-          for (yb = 0; yb < H; yb++) { o[yb * W + xb] = s / n; add = yb + r + 1; if (add < H) s += t[add * W + xb]; sub = yb - r; if (sub >= 0) s -= t[sub * W + xb]; } }
-        return o;
-      }
-      var lab = zone.slice(), bestv = new Float32Array(W * H).fill(-1);
-      for (var kz = 0; kz < 5; kz++) { var ind = new Float32Array(W * H); for (var pi = 0; pi < ind.length; pi++) ind[pi] = zone[pi] === kz ? 1 : 0;
-        var bb = bl(bl(ind, 5), 5); for (var pj = 0; pj < bb.length; pj++) if (zone[pj] >= 0 && bb[pj] > bestv[pj]) { bestv[pj] = bb[pj]; lab[pj] = kz; } }
-      zone = lab;
-      zc = [0, 0, 0, 0, 0]; zs = [0, 0, 0, 0, 0];
-      for (var p6 = 0; p6 < zone.length; p6++) if (zone[p6] >= 0) { zc[zone[p6]]++; zs[zone[p6]] += sm[p6]; }
-      var ppx = 40075016.686 * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), acPx = ppx * ppx / 4046.8564, tot = zc.reduce(function(a, b) { return a + b; }, 0);
-      var oc = document.createElement('canvas'); oc.width = W; oc.height = H; var ox = oc.getContext('2d'), im = ox.createImageData(W, H), rgb = [[215, 48, 39], [252, 141, 89], [254, 224, 139], [145, 207, 96], [26, 152, 80]];
-      for (var p5 = 0; p5 < zone.length; p5++) if (zone[p5] >= 0) { var cc = rgb[zone[p5]]; im.data[p5 * 4] = cc[0]; im.data[p5 * 4 + 1] = cc[1]; im.data[p5 * 4 + 2] = cc[2]; im.data[p5 * 4 + 3] = 165; }
-      ox.putImageData(im, 0, 0);
-      var bounds = [[latOf(g.y0 + g.ny, z), lonOf(g.x0, z)], [latOf(g.y0, z), lonOf(g.x0 + g.nx, z)]];
-      ov = L.imageOverlay(oc.toDataURL('image/png'), bounds, { opacity: 0.8, interactive: false, className: 'zone-ov' }).addTo(window.leafletMap);
-      // sample points: farthest-point picks inside each zone, away from the edge
-      var N = Math.max(10, Math.min(25, Math.round(tot * acPx / 6))), pts = [];
-      for (var zi = 0; zi < 5; zi++) {
-        if (!zc[zi]) continue; var cand = [];
-        for (var yy = 3; yy < H - 3; yy += 1) for (var xx = 3; xx < W - 3; xx += 1) { var pq = yy * W + xx; if (zone[pq] !== zi) continue;
-          if (zone[pq - 3] < 0 || zone[pq + 3] < 0 || zone[pq - 3 * W] < 0 || zone[pq + 3 * W] < 0) continue; if ((xx + yy) % 2) continue; cand.push([xx, yy, sm[pq]]); }
-        if (!cand.length) continue; var cntZ = Math.max(2, Math.round(N * zc[zi] / tot)), pick = [];
-        cand.sort(function(a, b) { return Math.abs(a[2] - cen[zi]) - Math.abs(b[2] - cen[zi]); }); pick.push(cand[0]);
-        var step = Math.max(1, Math.floor(cand.length / 500)), pool = cand.filter(function(_, i2) { return i2 % step === 0; });
-        while (pick.length < cntZ && pick.length < pool.length) { var best = null, bdist = -1;
-          pool.forEach(function(cd) { var mn = 1e12; pick.forEach(function(pk) { var ddx = cd[0] - pk[0], ddy = cd[1] - pk[1]; mn = Math.min(mn, ddx * ddx + ddy * ddy); }); if (mn > bdist) { bdist = mn; best = cd; } });
-          if (!best) break; pick.push(best); }
-        pick.forEach(function(pk, i3) { pts.push({ z: zi, n: i3 + 1, lat: latOf(g.y0 + (pk[1] + 0.5) / 256, z), lon: lonOf(g.x0 + (pk[0] + 0.5) / 256, z) }); });
-      }
-      mk = L.layerGroup();
-      pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: COL[pt.z], fillOpacity: 1 }).bindTooltip(NAMES[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
-      mk.addTo(window.leafletMap);
-      cur = { f: f, pts: pts };
-      var rows = ''; for (var r = 4; r >= 0; r--) if (zc[r]) rows += '<div><span style="display:inline-block;width:10px;height:10px;background:' + COL[r] + ';margin-right:5px;"></span>' + NAMES[r] + ': ' + (zc[r] * acPx).toFixed(1) + ' ac (' + Math.round(100 * zc[r] / tot) + '%), ' + (zs[r] / zc[r] >= 0 ? '+' : '') + (zs[r] / zc[r]).toFixed(2) + ' NDVI vs field avg</div>';
-      var weak = spread < 0.04 ? '<div style="color:#fbbf24;margin-top:4px;">This field varies very little (typical spread ' + spread.toFixed(2) + ' NDVI). Zones may not mean much here.</div>' : '';
-      say('<b style="color:#fff;">' + f.name + ' ZONES (admin test)</b><br>Built from ' + sel.length + ' clear crop-season dates across ' + yrsN + ' seasons (' + yLo + ' to ' + yHi + '), 10 m imagery.' + note + rows + weak
-        + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently stronger or weaker, not why. Check them against what you know.</div>'
-        + '<button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
-      document.getElementById('zoneClose').onclick = clearAll;
-      document.getElementById('zoneCsv').onclick = function() {
-        var hdr = 'Field,Lat,Lon,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC', lines = [hdr];
-        pts.slice().sort(function(a, b) { return a.z - b.z || a.n - b.n; }).forEach(function(pt) { lines.push('"' + String(f.name).replace(/"/g, '""') + '",' + pt.lat.toFixed(6) + ',' + pt.lon.toFixed(6) + ',,,,,,,,,,,'); });
-        var bl = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), a = document.createElement('a');
-        a.href = URL.createObjectURL(bl); a.download = String(f.name).replace(/[^\w\- ]+/g, '') + ' sample points.csv'; document.body.appendChild(a); a.click(); a.remove();
-      };
+      if (!data || data.f !== f) { data = null; data = await collect(f); if (!data) { busy = false; clearAll(); return; } }
+      await render(mode);
     } catch (e) { say('ZONES: something went wrong (' + (e && e.message ? e.message : e) + ').'); }
     busy = false;
   }
   window.runZones = run;
+  window.zonesData = function() { return data; };
   function add() {
     var t = document.getElementById('bdTrendBtn'); if (!t) return false;
     if (document.getElementById('zoneBtn')) return true;
-    var b = document.createElement('button'); b.id = 'zoneBtn'; b.innerHTML = '&#9638; ZONES'; b.title = 'Admin test: split this field into low, mid and high zones from a year of imagery, with suggested sample points';
+    var b = document.createElement('button'); b.id = 'zoneBtn'; b.innerHTML = '&#9638; ZONES'; b.title = 'Admin test: split this field into 5 zones from crop vigor, soil color, or both, with suggested sample points';
     b.style.cssText = 'display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;';
     b.onclick = run; t.parentNode.insertBefore(b, t.nextSibling); return true;
   }
@@ -6796,6 +6857,7 @@ initAuth();
   setInterval(function() {
     var b = document.getElementById('zoneBtn'); if (!b) return; var f = act();
     b.style.display = (window.isAdmin && f && f.boundary) ? 'inline-block' : 'none';
+    if (data && data.f !== f) data = null;
     if (cur && cur.f !== f) clearAll();
     if (!window.isAdmin && (ov || mk)) clearAll();
   }, 1000);
