@@ -6782,14 +6782,15 @@ initAuth();
   }
   async function grid(sid, g, sp) {
     var W = g.nx * 256, H = g.ny * 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    var cx = cv.getContext('2d', { willReadFrequently: true }), jobs = [];
+    var cx = cv.getContext('2d', { willReadFrequently: true }), jobs = [], failed = 0;
     for (var ty = 0; ty < g.ny; ty++) for (var tx = 0; tx < g.nx; tx++) (function(tx, ty) {
       var u = 'https://planetarycomputer.microsoft.com/api/data/v1/mosaic/' + sid + '/tiles/WebMercatorQuad/' + g.z + '/' + (g.x0 + tx) + '/' + (g.y0 + ty)
         + '@1x.png?collection=sentinel-2-l2a&' + sp.assets + '&expression=' + encodeURIComponent(sp.expr) + '&asset_as_band=true&rescale=' + sp.rescale + '&pixel_selection=first';
       jobs.push(fetch(u).then(function(r) { return r.ok ? r.blob() : null; }).then(function(b) { return b ? createImageBitmap(b) : null; })
-        .then(function(bm) { if (bm) cx.drawImage(bm, tx * 256, ty * 256); }).catch(function() {}));
+        .then(function(bm) { if (bm) cx.drawImage(bm, tx * 256, ty * 256); }).catch(function() { failed++; }));
     })(tx, ty);
     await Promise.all(jobs);
+    if (failed) throw new Error('imagery tiles failed to load'); // lets the caller retry this date instead of silently using a partial image
     var d = cx.getImageData(0, 0, W, H).data, out = new Float32Array(W * H);
     for (var i = 0, p = 0; i < d.length; i += 4, p++) out[p] = d[i + 3] > 0 ? d[i] / 255 * (sp.hi - sp.lo) + sp.lo : NaN;
     return out;
@@ -6878,7 +6879,7 @@ initAuth();
               }
             }
           }
-        } catch (e) {}
+        } catch (e) { if (!wi.tried) { wi.tried = 1; wins.push(wi); await new Promise(function(r9) { setTimeout(r9, 1500); }); } } // page was paused or offline: retry this date once at the end of the queue
         done++; if (act() === f) say('ZONES: read ' + done + ' of ' + wins.length + ' dates (' + crop.length + ' crop, ' + soil.length + ' bare-soil) for ' + f.name + '...');
       }
     }
