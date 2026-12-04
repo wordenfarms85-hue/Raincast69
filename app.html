@@ -6714,6 +6714,20 @@ initAuth();
     var e = document.getElementById('zoneOpa'); if (!e) return;
     e.oninput = function() { var v = parseInt(e.value, 10) / 100; applyOpa(v); var o = document.getElementById('zoneOpaV'); if (o) o.textContent = Math.round(v * 100) + '%'; };
   }
+  var ptsOn = false;
+  try { ptsOn = localStorage.getItem('agZonePts') === '1'; } catch (e) {}
+  function applyPtsVis() {
+    if (!mk || !window.leafletMap) return;
+    if (ptsOn) { if (!window.leafletMap.hasLayer(mk)) mk.addTo(window.leafletMap); }
+    else if (window.leafletMap.hasLayer(mk)) window.leafletMap.removeLayer(mk);
+  }
+  function ptsHtml() {
+    return '<label style="margin-top:4px;display:flex;align-items:center;gap:5px;color:#7ab8d4;cursor:pointer;"><input id="zonePts" type="checkbox"' + (ptsOn ? ' checked' : '') + '> SHOW SAMPLE POINTS</label>';
+  }
+  function wirePts() {
+    var e = document.getElementById('zonePts'); if (!e) return;
+    e.onchange = function() { ptsOn = e.checked; try { localStorage.setItem('agZonePts', ptsOn ? '1' : '0'); } catch (err) {} applyPtsVis(); };
+  }
   function dlCsv(f, pts, label) {
     var hdr = 'Field,Lat,Lon,Date,Depth,Lab,pH,OM %,P ppm,K ppm,N ppm,S ppm,Zn ppm,CEC', lines = [hdr];
     pts.slice().sort(function(a, b) { return a.z - b.z || a.n - b.n; }).forEach(function(pt) { lines.push('"' + String(f.name).replace(/"/g, '""') + '",' + pt.lat.toFixed(6) + ',' + pt.lon.toFixed(6) + ',,,,,,,,,,,'); });
@@ -6907,7 +6921,7 @@ initAuth();
     var tot = 0; for (i = 0; i < K; i++) tot += zc[i];
     var ppx = 40075016.686 * Math.cos(((data.minLat + data.maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), acPx = ppx * ppx / 4046.8564;
     var oc = document.createElement('canvas'); oc.width = W; oc.height = H; var ox = oc.getContext('2d'), im = ox.createImageData(W, H), cc;
-    for (p = 0; p < size; p++) if (zone[p] >= 0) { cc = S.rgb[zone[p]]; im.data[p * 4] = cc[0]; im.data[p * 4 + 1] = cc[1]; im.data[p * 4 + 2] = cc[2]; im.data[p * 4 + 3] = 165; }
+    for (p = 0; p < size; p++) if (zone[p] >= 0) { cc = S.rgb[zone[p]]; im.data[p * 4] = cc[0]; im.data[p * 4 + 1] = cc[1]; im.data[p * 4 + 2] = cc[2]; im.data[p * 4 + 3] = 255; } // full alpha; FADE slider (ov opacity) is the only darkness control
     ox.putImageData(im, 0, 0);
     var bounds = [[latOf(g.y0 + g.ny, z), lonOf(g.x0, z)], [latOf(g.y0, z), lonOf(g.x0 + g.nx, z)]];
     ov = L.imageOverlay(oc.toDataURL('image/png'), bounds, { opacity: opa, interactive: false, className: 'zone-ov' }).addTo(window.leafletMap);
@@ -6926,7 +6940,7 @@ initAuth();
     }
     mk = L.layerGroup();
     pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: hex(S.rgb[pt.z]), fillOpacity: 1 }).bindTooltip(S.names[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
-    mk.addTo(window.leafletMap);
+    applyPtsVis();
     cur = { f: f, pts: pts }; savedRec = null;
     window.zoneLast = { fieldId: f.id || null, fieldName: f.name, mode: m, K: K, g: g, W: W, H: H, zone: zone,
       zc: zc, zs: zs, acPx: acPx, ppx: ppx, pts: pts, names: S.names, unitK: unit.k, dates: { crop: data.nCrop, soil: data.nSoil } };
@@ -6943,10 +6957,10 @@ initAuth();
       + (weak ? '<div style="color:#fbbf24;margin-top:4px;">' + weak + '</div>' : '')
       + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' suggested sample points. Zones show where a field is consistently different, not why. Check them against what you know.</div>'
       + btn('zmCrop', 'CROP', m === 'crop') + btn('zmSoil', 'SOIL COLOR', m === 'soil') + btn('zmBlend', 'BLEND', m === 'blend')
-      + '<div style="margin-top:3px;">ZONES: ' + kbtns + '</div>' + opaHtml()
+      + '<div style="margin-top:3px;">ZONES: ' + kbtns + '</div>' + opaHtml() + ptsHtml()
       + '<button id="zoneSave">SAVE</button><button id="zoneShp">SHAPEFILE</button><button id="zoneCsv">POINTS CSV</button><button id="zoneClose">CLOSE</button>');
     KOPTS.forEach(function(k) { var e = document.getElementById('zk' + k); if (e) e.onclick = function() { if (k !== K) { K = k; render(mode); } }; });
-    wireOpa();
+    wireOpa(); wirePts();
     document.getElementById('zmCrop').onclick = function() { render('crop'); };
     document.getElementById('zmSoil').onclick = function() { render('soil'); };
     document.getElementById('zmBlend').onclick = function() { render('blend'); };
@@ -6987,7 +7001,7 @@ initAuth();
     var pts = rec.points || [];
     mk = L.layerGroup();
     pts.forEach(function(pt) { L.circleMarker([pt.lat, pt.lon], { radius: 7, color: '#fff', weight: 2, fillColor: hex(S.rgb[Math.min(S.rgb.length - 1, pt.z)]), fillOpacity: 1 }).bindTooltip(S.names[pt.z] + ' zone, point ' + pt.n).addTo(mk); });
-    mk.addTo(window.leafletMap);
+    applyPtsVis();
     cur = { f: f, pts: pts };
     var rows = '';
     (rec.stats || []).slice().sort(function(a, b) { return b.zone - a.zone; }).forEach(function(st) {
@@ -6996,9 +7010,9 @@ initAuth();
     var btn = function(id, label, on) { return '<button id="' + id + '" style="' + (on ? 'color:#00ffa3;border-color:#00ffa3;' : '') + '">' + label + '</button>'; };
     say('<b style="color:#fff;">' + f.name + ' ZONES: ' + S.title + '</b> <span style="color:#00ffa3;">SAVED</span><br>'
       + 'Saved ' + String(rec.created_at).slice(0, 10) + ', ' + rec.k + ' zones, ' + (rec.pixel_m ? Math.round(rec.pixel_m) + ' m pixels' : '10 m imagery') + '.' + rows
-      + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' saved sample points. Rebuild to change mode or zone count.</div>' + opaHtml()
+      + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' saved sample points. Rebuild to change mode or zone count.</div>' + opaHtml() + ptsHtml()
       + btn('zoneShp', 'SHAPEFILE', false) + btn('zoneCsv', 'POINTS CSV', false) + btn('zoneRe', 'REBUILD', false) + btn('zoneClose', 'CLOSE', false));
-    wireOpa();
+    wireOpa(); wirePts();
     document.getElementById('zoneClose').onclick = clearAll;
     document.getElementById('zoneCsv').onclick = function() { dlCsv(f, pts, S.title.toLowerCase()); };
     document.getElementById('zoneRe').onclick = function() { savedRec = null; window.zoneGeo = null; run(true); };
