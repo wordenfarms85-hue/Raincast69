@@ -6832,7 +6832,7 @@ initAuth();
   function lonOf(x, z) { return x / Math.pow(2, z) * 360 - 180; }
   function latOf(y, z) { var n = Math.PI - 2 * Math.PI * y / Math.pow(2, z); return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))); }
   function box() { var b = document.getElementById('zoneBox'); if (!b) { b = document.createElement('div'); b.id = 'zoneBox'; document.body.appendChild(b); } return b; }
-  function say(html) { var b = box(); b.style.display = 'block'; b.innerHTML = html; }
+  function say(html) { lastSay = html; var b = box(); b.style.display = 'block'; b.innerHTML = qStat + html; }
   function clearLayers() { if (window.leafletMap) { if (ov) window.leafletMap.removeLayer(ov); if (mk) window.leafletMap.removeLayer(mk); } ov = null; mk = null; }
   function clearAll() {
     clearLayers(); cur = null; var b = document.getElementById('zoneBox'); if (b) b.style.display = 'none';
@@ -7203,7 +7203,7 @@ initAuth();
         if (e && e.originalEvent) L.DomEvent.stopPropagation(e);
         var s = allSel[f.id]; s.on = !s.on;
         var cb = document.querySelector('#zoneBox .zaC[data-f="' + f.id + '"]'); if (cb) cb.checked = s.on;
-        pickStyle();
+        pickStyle(); qCount();
       });
       ly.addTo(g);
     });
@@ -7271,7 +7271,113 @@ initAuth();
       document.getElementById('zaEdit').onclick = function() { if (allG && window.leafletMap) window.leafletMap.removeLayer(allG); allG = null; allPanel(); };
     } catch (e) { say('ZONES: could not load saved zones (' + (e && e.message ? e.message : e) + ').'); }
   }
+  var qRun = false, qStop = false, qStat = '', lastSay = '';
+  document.addEventListener('click', function(e) { var el = e.target; if (el && el.id === 'zqStop') { qStop = true; el.textContent = 'STOPPING...'; } });
+  function qSleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
+  function qCount() {
+    var el = document.getElementById('zqCount'); if (!el || !allCtx) return;
+    var n = allCtx.withZ.filter(function(f) { return allSel[f.id].on; }).length;
+    el.textContent = n + ' selected' + (n ? ', roughly ' + (n * 2) + ' to ' + (n * 4) + ' min' : '');
+  }
+  function qUpdate(n, tot, f, step) {
+    qStat = '<div style="color:#ffb300;margin-bottom:4px;"><b>QUEUE ' + (n + 1) + ' of ' + tot + '</b>: ' + f.name + ' (' + step + ') ' + (qStop ? '<i>stopping after this field</i>' : '<button id="zqStop">STOP AFTER THIS FIELD</button>') + '</div>';
+    say(lastSay);
+  }
+  var qK = null;
+  async function qOpen() {
+    if (qRun) return;
+    if (busy) { say('ZONES: still building another field. Wait for it to finish, then open the queue.'); return; }
+    allOff();
+    var fl = fields.filter(function(x) { return x && x.id && x.boundary; });
+    if (!fl.length) { say('ZONES: no fields with boundaries yet.'); return; }
+    say('ZONES: checking saved zones...');
+    var info = {};
+    try {
+      var r = await supa.from('field_zones').select('field_id,mode').in('field_id', fl.map(function(x) { return x.id; }));
+      if (r.error) throw new Error(r.error.message);
+      (r.data || []).forEach(function(x) { var o = info[x.field_id] = info[x.field_id] || { modes: [] }; if (o.modes.indexOf(x.mode) < 0) o.modes.push(x.mode); });
+    } catch (e) { say('ZONES: could not check saved zones (' + (e && e.message ? e.message : e) + ').'); return; }
+    fl.forEach(function(f) { info[f.id] = info[f.id] || { modes: [] }; });
+    allSel = {}; fl.forEach(function(f) { allSel[f.id] = { on: info[f.id].modes.length < 3, mode: 'crop' }; });
+    allCtx = { withZ: fl, info: info, total: fl.length };
+    if (!qK) qK = K;
+    qPanel();
+  }
+  function qPanel() {
+    var fl = allCtx.withZ, info = allCtx.info;
+    var rows = fl.map(function(f) {
+      var o = info[f.id], badge = [['crop', 'C'], ['soil', 'S'], ['blend', 'B']].map(function(m) { return '<span style="color:' + (o.modes.indexOf(m[0]) >= 0 ? '#00ffa3' : '#556677') + ';">' + m[1] + (o.modes.indexOf(m[0]) >= 0 ? '&#10003;' : '-') + '</span>'; }).join(' ');
+      return '<div style="display:flex;align-items:center;gap:6px;margin:2px 0;"><input type="checkbox" class="zaC" data-f="' + f.id + '"' + (allSel[f.id].on ? ' checked' : '') + '><span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">' + f.name + '</span><span style="font-size:10px;">' + badge + '</span></div>';
+    }).join('');
+    say('<b style="color:#fff;">ZONE BUILD QUEUE</b> <span style="color:#00ffa3;">crop, soil color and blend for each selected field</span>'
+      + '<div style="margin:4px 0;">Zones per map: ' + KOPTS.map(function(k) { return allBtn('zqk' + k, k, '', k === qK ? ' style="color:#00ffa3;border-color:#00ffa3;"' : ''); }).join('') + '</div>'
+      + '<div style="margin:2px 0;"><label><input type="checkbox" id="zqSkip"> Skip modes already saved (otherwise they are overwritten)</label></div>'
+      + '<div style="color:#7ab8d4;margin-bottom:2px;">Tap fields on the map, or use the checkboxes. C S B = crop, soil, blend saved.</div>'
+      + '<div style="max-height:200px;overflow:auto;">' + rows + '</div>'
+      + '<div id="zqCount" style="margin-top:3px;color:#ffb300;"></div>'
+      + '<div style="margin-top:4px;">' + allBtn('zqAll', 'SELECT ALL') + allBtn('zqNone', 'NONE') + allBtn('zqNew', 'MISSING ONLY') + allBtn('zqGo', 'START') + allBtn('zqX', 'CLOSE') + '</div>'
+      + '<div style="color:#7ab8d4;margin-top:3px;">Keep this page open and awake while it runs.</div>');
+    var bx = document.getElementById('zoneBox'); bx.setAttribute('data-all', '1');
+    KOPTS.forEach(function(k) { document.getElementById('zqk' + k).onclick = function() { qK = k; KOPTS.forEach(function(k2) { var b = document.getElementById('zqk' + k2); b.style.color = k2 === k ? '#00ffa3' : ''; b.style.borderColor = k2 === k ? '#00ffa3' : ''; }); }; });
+    Array.prototype.forEach.call(bx.querySelectorAll('.zaC'), function(c) { c.onchange = function() { allSel[c.getAttribute('data-f')].on = c.checked; pickStyle(); qCount(); }; });
+    function setSel(fn) { fl.forEach(function(f) { allSel[f.id].on = fn(f); }); Array.prototype.forEach.call(bx.querySelectorAll('.zaC'), function(c) { c.checked = allSel[c.getAttribute('data-f')].on; }); pickStyle(); qCount(); }
+    document.getElementById('zqAll').onclick = function() { setSel(function() { return true; }); };
+    document.getElementById('zqNone').onclick = function() { setSel(function() { return false; }); };
+    document.getElementById('zqNew').onclick = function() { setSel(function(f) { return info[f.id].modes.length < 3; }); };
+    document.getElementById('zqX').onclick = function() { allOff(); };
+    document.getElementById('zqGo').onclick = qStart;
+    allPick(); qCount();
+  }
+  async function qStart() {
+    var sel = allCtx.withZ.filter(function(f) { return allSel[f.id].on; });
+    var go = document.getElementById('zqGo');
+    if (!sel.length) { if (go) { go.textContent = 'PICK A FIELD'; setTimeout(function() { var g2 = document.getElementById('zqGo'); if (g2) g2.textContent = 'START'; }, 1500); } return; }
+    if (busy || qRun) return;
+    var skip = document.getElementById('zqSkip').checked, info = allCtx.info, prev = activeField;
+    K = qK; pickOff(); qRun = true; qStop = false; busy = true;
+    var results = [];
+    for (var n = 0; n < sel.length && !qStop; n++) {
+      var f = sel[n], res = { name: f.name, saved: [], skipped: [], failed: [] }, idx = fields.indexOf(f);
+      results.push(res);
+      var todo = ['crop', 'soil', 'blend'].filter(function(m) { if (skip && info[f.id].modes.indexOf(m) >= 0) { res.skipped.push(MN[m]); return false; } return true; });
+      if (!todo.length) continue;
+      try {
+        activeField = idx; try { renderTags(); } catch (e) {}
+        try { window.leafletMap.fitBounds(L.geoJSON({ type: 'Feature', geometry: f.boundary }).getBounds(), { padding: [40, 40] }); } catch (e) {}
+        data = null; clearLayers(); window.zoneLast = null;
+        qUpdate(n, sel.length, f, 'getting imagery');
+        var dd = null;
+        try { dd = await collect(f); } catch (e) { dd = null; }
+        if (!dd) { qUpdate(n, sel.length, f, 'retrying imagery'); await qSleep(2000); activeField = idx; try { dd = await collect(f); } catch (e) { dd = null; } }
+        if (!dd) { res.failed.push('imagery'); continue; }
+        data = dd;
+        for (var mi = 0; mi < todo.length; mi++) {
+          var m = todo[mi];
+          if (act() !== f) activeField = idx;
+          qUpdate(n, sel.length, f, 'building ' + MN[m]);
+          window.zoneLast = null; await render(m);
+          var zl = window.zoneLast;
+          if (!zl || zl.mode !== m || zl.fieldId !== f.id || zl.K !== K) { res.failed.push(MN[m] + ' (not enough clear dates)'); continue; }
+          qUpdate(n, sel.length, f, 'saving ' + MN[m]);
+          var fc = window.zoneVectorize(zl); await window.zoneDbSave(zl, fc);
+          try { await supa.from('field_zones').delete().eq('field_id', f.id).eq('mode', m).neq('k', K); } catch (e) {}
+          res.saved.push(MN[m]);
+        }
+      } catch (e) { res.failed.push(String(e && e.message ? e.message : e).slice(0, 60)); }
+      data = null; window.zoneLast = null; clearLayers();
+    }
+    qRun = false; busy = false; qStat = ''; data = null; window.zoneLast = null; clearLayers();
+    activeField = prev; try { renderTags(); } catch (e) {}
+    var nOk = results.filter(function(r) { return r.saved.length; }).length;
+    var lines = results.map(function(r) {
+      return '<div><b>' + r.name + '</b>: ' + (r.saved.length ? '<span style="color:#00ffa3;">saved ' + r.saved.join(', ') + '</span>' : '') + (r.skipped.length ? ' <span style="color:#7ab8d4;">kept ' + r.skipped.join(', ') + '</span>' : '') + (r.failed.length ? ' <span style="color:#f87171;">failed ' + r.failed.join(', ') + '</span>' : '') + '</div>';
+    }).join('');
+    say('<b style="color:#fff;">QUEUE ' + (qStop ? 'STOPPED' : 'DONE') + '</b> <span style="color:#00ffa3;">' + nOk + ' of ' + sel.length + ' fields saved</span> at ' + K + ' zones<div style="max-height:180px;overflow:auto;margin-top:3px;">' + lines + '</div>' + allBtn('zqAgain', 'BACK TO QUEUE') + allBtn('zqDone', 'CLOSE'));
+    document.getElementById('zqDone').onclick = function() { allOff(); clearAll(); };
+    document.getElementById('zqAgain').onclick = qOpen;
+  }
   async function showAll() {
+    if (qRun) return;
     if (allG) { allOff(); return; }
     var fl = fields.filter(function(x) { return x && x.id && x.boundary; });
     if (!fl.length) { say('ZONES: no fields with boundaries yet.'); return; }
@@ -7298,14 +7404,16 @@ initAuth();
     b.style.cssText = 'display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;';
     b.onclick = function() { run(false); }; t.parentNode.insertBefore(b, t.nextSibling);
     var ba = document.createElement('button'); ba.id = 'zoneAllBtn'; ba.innerHTML = '&#9638; ALL ZONES'; ba.title = 'Admin: show the saved zones of all your fields on the map at once';
-    ba.style.cssText = b.style.cssText; ba.onclick = showAll; b.parentNode.insertBefore(ba, b.nextSibling); return true;
+    ba.style.cssText = b.style.cssText; ba.onclick = showAll; b.parentNode.insertBefore(ba, b.nextSibling);
+    var bq = document.createElement('button'); bq.id = 'zoneQBtn'; bq.innerHTML = '&#9638; ZONE QUEUE'; bq.title = 'Admin: build crop, soil color and blend zones for several fields in a row';
+    bq.style.cssText = b.style.cssText; bq.onclick = qOpen; ba.parentNode.insertBefore(bq, ba.nextSibling); return true;
   }
   var tries = 0, ti = setInterval(function() { if (add() || ++tries > 40) clearInterval(ti); }, 500);
   setInterval(function() {
     var b = document.getElementById('zoneBtn'); if (!b) return; var f = act();
     b.style.display = (window.isAdmin && f && f.boundary) ? 'inline-block' : 'none';
-    var ba = document.getElementById('zoneAllBtn'); if (ba) { var any = typeof fields !== 'undefined' && fields.some(function(x) { return x && x.id && x.boundary; }); ba.style.display = (window.isAdmin && any) ? 'inline-block' : 'none'; if (!window.isAdmin && allG) allOff(); }
-    if (data && data.f !== f) { data = null; window.zoneGeo = null; }
+    var ba = document.getElementById('zoneAllBtn'); if (ba) { var any = typeof fields !== 'undefined' && fields.some(function(x) { return x && x.id && x.boundary; }); ba.style.display = (window.isAdmin && any) ? 'inline-block' : 'none'; if (!window.isAdmin && allG) allOff(); var bq = document.getElementById('zoneQBtn'); if (bq) bq.style.display = ba.style.display; }
+    if (data && data.f !== f && !qRun) { data = null; window.zoneGeo = null; }
     if (cur && cur.f !== f) clearAll();
     if (!window.isAdmin && (ov || mk)) clearAll();
   }, 1000);
