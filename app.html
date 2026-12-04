@@ -7465,13 +7465,15 @@ initAuth();
     var ba = document.createElement('button'); ba.id = 'zoneAllBtn'; ba.innerHTML = '&#9638; ALL ZONES'; ba.title = 'Admin: show the saved zones of all your fields on the map at once';
     ba.style.cssText = b.style.cssText; ba.onclick = showAll; b.parentNode.insertBefore(ba, b.nextSibling);
     var bq = document.createElement('button'); bq.id = 'zoneQBtn'; bq.innerHTML = '&#9638; ZONE QUEUE'; bq.title = 'Admin: build crop, soil color and blend zones for several fields in a row';
-    bq.style.cssText = b.style.cssText; bq.onclick = qOpen; ba.parentNode.insertBefore(bq, ba.nextSibling); return true;
+    bq.style.cssText = b.style.cssText; bq.onclick = qOpen; ba.parentNode.insertBefore(bq, ba.nextSibling);
+    var bp = document.createElement('button'); bp.id = 'zonePageBtn'; bp.innerHTML = '&#8599; ZONES PAGE'; bp.title = 'Admin: open the full-screen zones page';
+    bp.style.cssText = b.style.cssText; bp.onclick = function() { var f = act(); location.href = '/zones.html' + (f && f.id ? '?field=' + encodeURIComponent(f.id) : ''); }; bq.parentNode.insertBefore(bp, bq.nextSibling); return true;
   }
   var tries = 0, ti = setInterval(function() { if (add() || ++tries > 40) clearInterval(ti); }, 500);
   setInterval(function() {
     var b = document.getElementById('zoneBtn'); if (!b) return; var f = act();
     b.style.display = (window.isAdmin && f && f.boundary) ? 'inline-block' : 'none';
-    var ba = document.getElementById('zoneAllBtn'); if (ba) { var any = typeof fields !== 'undefined' && fields.some(function(x) { return x && x.id && x.boundary; }); ba.style.display = (window.isAdmin && any) ? 'inline-block' : 'none'; if (!window.isAdmin && allG) allOff(); var bq = document.getElementById('zoneQBtn'); if (bq) bq.style.display = ba.style.display; }
+    var ba = document.getElementById('zoneAllBtn'); if (ba) { var any = typeof fields !== 'undefined' && fields.some(function(x) { return x && x.id && x.boundary; }); ba.style.display = (window.isAdmin && any) ? 'inline-block' : 'none'; if (!window.isAdmin && allG) allOff(); var bq = document.getElementById('zoneQBtn'); if (bq) bq.style.display = ba.style.display; var bpg = document.getElementById('zonePageBtn'); if (bpg) bpg.style.display = ba.style.display; }
     if (data && data.f !== f && !qRun) { data = null; window.zoneGeo = null; }
     if (cur && cur.f !== f) clearAll();
     if (!window.isAdmin && (ov || mk)) clearAll();
