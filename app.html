@@ -7101,6 +7101,27 @@ initAuth();
     document.getElementById('zmBlend').onclick = function() { render('blend'); };
     document.getElementById('zoneClose').onclick = clearAll;
   }
+  var MODES = [['crop', 'CROP'], ['soil', 'SOIL COLOR'], ['blend', 'BLEND']];
+  function tabsHtml() {
+    return '<div style="margin:4px 0;">' + MODES.map(function(m) { return '<button id="zt_' + m[0] + '" style="' + (m[0] === mode ? 'color:#00ffa3;border-color:#00ffa3;' : '') + '">' + m[1] + '</button>'; }).join('') + '</div>';
+  }
+  function wireTabs(f) {
+    MODES.forEach(function(m) {
+      var b = document.getElementById('zt_' + m[0]); if (!b) return;
+      b.onclick = async function() {
+        if (m[0] === mode) return;
+        var old = b.textContent; b.textContent = '...';
+        var rec = null; try { rec = await window.zoneDbLoad(f.id, m[0]); } catch (e) {}
+        if (act() !== f) return;
+        if (rec && rec.geojson) { drawSaved(rec, f); return; }
+        b.textContent = 'NOT SAVED: TAP TO BUILD'; b.style.color = '#ffb300'; b.style.borderColor = '#ffb300';
+        b.onclick = function() { mode = m[0]; savedRec = null; window.zoneGeo = null; run(true); };
+      };
+    });
+    if (window.zoneDbModes) window.zoneDbModes(f.id).then(function(have) {
+      MODES.forEach(function(m) { var b = document.getElementById('zt_' + m[0]); if (b && /^(CROP|SOIL COLOR|BLEND)/.test(b.textContent) && b.textContent.indexOf('TAP') < 0) b.textContent = m[1] + (have[m[0]] ? ' \u2713' : ' +'); });
+    });
+  }
   function drawSaved(rec, f) {
     K = rec.k; mode = rec.mode; savedRec = rec; window.zoneGeo = rec.geojson;
     var S = setFor(mode); clearLayers();
@@ -7119,8 +7140,8 @@ initAuth();
     say('<b style="color:#fff;">' + f.name + ' ZONES: ' + S.title + '</b> <span style="color:#00ffa3;">SAVED</span><br>'
       + 'Saved ' + String(rec.created_at).slice(0, 10) + ', ' + (rec.stats && rec.stats.length ? rec.stats.length : rec.k) + ' zones, ' + (rec.pixel_m ? Math.round(rec.pixel_m) + ' m pixels' : '10 m imagery') + '.' + rows
       + '<div style="margin-top:4px;color:#7ab8d4;">' + pts.length + ' saved sample points. Rebuild to change mode or zone count.</div>' + opaHtml() + ptsHtml()
-      + btn('zoneShp', 'SHAPEFILE', false) + btn('zoneCsv', 'POINTS CSV', false) + btn('zoneRe', 'REBUILD', false) + btn('zoneClose', 'CLOSE', false));
-    wireOpa(); wirePts();
+      + tabsHtml() + btn('zoneShp', 'SHAPEFILE', false) + btn('zoneCsv', 'POINTS CSV', false) + btn('zoneRe', 'REBUILD', false) + btn('zoneClose', 'CLOSE', false));
+    wireOpa(); wirePts(); wireTabs(f);
     document.getElementById('zoneClose').onclick = clearAll;
     document.getElementById('zoneCsv').onclick = function() { dlCsv(f, pts, S.title.toLowerCase()); };
     document.getElementById('zoneRe').onclick = function() { savedRec = null; window.zoneGeo = null; run(true); };
@@ -7457,9 +7478,15 @@ initAuth();
     if (r.error) throw new Error(r.error.message);
     return r.data;
   };
-  window.zoneDbLoad = async function(fieldId) {
+  window.zoneDbModes = async function(fieldId) {
+    var out = {}; if (!fieldId) return out;
+    var r = await supa.from('field_zones').select('mode').eq('field_id', fieldId);
+    (r.data || []).forEach(function(x) { out[x.mode] = true; }); return out;
+  };
+  window.zoneDbLoad = async function(fieldId, md) {
     if (!fieldId) return null;
-    var r = await supa.from('field_zones').select('id,mode,k,pixel_m,stats,points,geojson,created_at').eq('field_id', fieldId).order('created_at', { ascending: false }).limit(1);
+    var q = supa.from('field_zones').select('id,mode,k,pixel_m,stats,points,geojson,created_at').eq('field_id', fieldId); if (md) q = q.eq('mode', md);
+    var r = await q.order('created_at', { ascending: false }).limit(1);
     return (r.data && r.data.length) ? r.data[0] : null;
   };
   window.zoneDbList = async function(fieldId) {
