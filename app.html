@@ -7221,7 +7221,7 @@ initAuth();
     return { shp: new Uint8Array(shp), shx: new Uint8Array(shx) };
   }
   function dbfWrite(fc, fieldName) {
-    var cols = [['ZONE', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['MEAN', 'N', 12, 3], ['MODE', 'C', 10, 0], ['NZONES', 'N', 4, 0], ['BUILT', 'C', 10, 0]];
+    var cols = [['ZONE', 'N', 4, 0], ['ZoneID', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['MEAN', 'N', 12, 3], ['MODE', 'C', 10, 0], ['NZONES', 'N', 4, 0], ['BUILT', 'C', 10, 0]]; // ZoneID duplicates ZONE so Deere's importer recognizes this as a Management Zones layer
     var recLen = 1, n = fc.features.length, dl = new Date();
     var today = dl.getFullYear() + '-' + String(dl.getMonth() + 1).padStart(2, '0') + '-' + String(dl.getDate()).padStart(2, '0');
     cols.forEach(function(c) { recLen += c[2]; });
@@ -7237,7 +7237,7 @@ initAuth();
     });
     buf[p] = 0x0d; p += 1;
     fc.features.forEach(function(ft) {
-      var pr = ft.properties, vals = [String(pr.zone), String(pr.name), String(fieldName), pr.acres.toFixed(2), pr.mean.toFixed(3), String(pr.mode).toUpperCase(), String(pr.nzones), today];
+      var pr = ft.properties, vals = [String(pr.zone), String(pr.zone), String(pr.name), String(fieldName), pr.acres.toFixed(2), pr.mean.toFixed(3), String(pr.mode).toUpperCase(), String(pr.nzones), today];
       buf[p] = 32; p += 1;
       cols.forEach(function(c, ci) {
         var s = vals[ci] == null ? '' : String(vals[ci]);
