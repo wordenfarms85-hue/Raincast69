@@ -3333,6 +3333,13 @@ function ensureMap() {
   L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", {
     maxZoom: 19, opacity: 0.8
   }).addTo(leafletMap);
+  // Roads overlay (hybrid look), above NDVI/QPE layers so roads stay visible
+  leafletMap.createPane("roadsPane");
+  leafletMap.getPane("roadsPane").style.zIndex = 250;
+  leafletMap.getPane("roadsPane").style.pointerEvents = "none";
+  L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 19, opacity: 0.9, pane: "roadsPane"
+  }).addTo(leafletMap);
   // MRMS QPE WMS Layer
   window.qpeLayer = null;
   window.qpeOn = false;
