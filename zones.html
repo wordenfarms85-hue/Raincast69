@@ -177,7 +177,7 @@ async function initZones() {
 <script id="zonesScript">
 (function(){
   var ov = null, mk = null, cur = null, busy = false, mode = 'crop', data = null;
-  var K = 5, KOPTS = [3, 5, 7, 9, 12];
+  var K = 5, KOPTS = [3, 5, 7, 9, 12, 16, 20];
   var RAMPS = {
     crop: [[215,48,39],[244,109,67],[253,174,97],[254,224,139],[217,239,139],[166,217,106],[102,189,99],[26,152,80]],
     soil: [[240,228,196],[232,211,162],[207,174,114],[186,148,92],[166,124,74],[140,100,58],[110,74,42],[74,47,26]]
@@ -407,7 +407,7 @@ async function initZones() {
       return o;
     }
     var ppx0 = 40075016.686 * Math.cos(((data.minLat + data.maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z));
-    var blrM = K >= 9 ? 22 : K >= 7 ? 30 : 37; // target smoothing footprint in meters, independent of the imagery grid's pixel size
+    var blrM = K >= 16 ? 14 : K >= 9 ? 22 : K >= 7 ? 30 : 37; // target smoothing footprint in meters, independent of the imagery grid's pixel size
     var blr = Math.max(1, Math.round(blrM / ppx0));
     var lab = zone.slice(), bestv = new Float32Array(size).fill(-1), kz, ind, bb;
     for (kz = 0; kz < K; kz++) { ind = new Float32Array(size); for (i = 0; i < size; i++) ind[i] = zone[i] === kz ? 1 : 0;
@@ -859,7 +859,7 @@ async function initZones() {
   function add() {
     var t = document.getElementById('bdTrendBtn'); if (!t) return false;
     if (document.getElementById('zoneBtn')) return true;
-    var b = document.createElement('button'); b.id = 'zoneBtn'; b.innerHTML = '&#9638; ZONES'; b.title = 'Admin test: split this field into 3 to 12 zones from crop vigor, soil color, or both, with suggested sample points';
+    var b = document.createElement('button'); b.id = 'zoneBtn'; b.innerHTML = '&#9638; ZONES'; b.title = 'Admin test: split this field into 3 to 20 zones from crop vigor, soil color, or both, with suggested sample points';
     b.style.cssText = 'display:none;background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;';
     b.onclick = function() { run(false); }; t.parentNode.insertBefore(b, t.nextSibling);
     var ba = document.createElement('button'); ba.id = 'zoneAllBtn'; ba.innerHTML = '&#9638; ALL ZONES'; ba.title = 'Admin: show the saved zones of all your fields on the map at once';
