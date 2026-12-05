@@ -1215,7 +1215,10 @@ async function initZones() {
     try { var o = JSON.parse(localStorage.getItem('agricast_rx_' + S.prod) || 'null'); if (o) KEYS.forEach(function(k) { if (k !== 'over' && k !== 'year' && o[k] != null) S[k] = o[k]; }); } catch (e) {}
   }
   function remember() { try { var o = {}; KEYS.forEach(function(k) { if (k !== 'over' && k !== 'year') o[k] = S[k]; }); localStorage.setItem('agricast_rx_' + S.prod, JSON.stringify(o)); } catch (e) {} }
-  function sl() { return S.soil || (S.soil = { batch: '', an: '', target: 20, factor: 5, base: 0, min: 0, max: 200 }); }
+  function sl() { return S.soil || (S.soil = { batch: '', an: '', target: 20, factor: 5, base: 0, min: 0, max: 200, depth: 12, conv: 'auto', avg: 0 }); }
+  function sf(Q) { var on = Q.conv === 'on' || (Q.conv !== 'off' && /nitr|no3/i.test(Q.an || '')); return on ? (Q.depth > 0 ? Q.depth : 12) * 0.3 : 1; }
+  function tv(v) { var f = sf(sl()); return f === 1 ? fmt(v, 1) : fmt(v * f, 0) + ' lb/ac (' + fmt(v, 1) + ' ppm)'; }
+  function soilLine(zm, rows) { if (!zm) return ''; var Q = sl(), f = sf(Q), A = 0, w = 0, lo = 1e18, hi = -1e18, any = false; rows.forEach(function(r) { var z = zm.zones[r.zone], v = z ? z.mean : zm.fieldMean; if (v === null || v === undefined) return; any = true; A += r.acres; w += r.acres * v; if (z) { if (v < lo) lo = v; if (v > hi) hi = v; } }); if (!any || !(A > 0)) return ''; var u = f === 1 ? '' : ' lb/ac', d = f === 1 ? 1 : 0; return '<div class="hint" style="text-align:center;color:#9fd8ef;">SOIL TEST ' + esc(Q.an) + ': avg ' + fmt(w / A * f, d) + u + (lo <= hi ? ' · zones ' + fmt(lo * f, d) + '–' + fmt(hi * f, d) + u : '') + (f === 1 ? '' : ' (avg ' + fmt(w / A, 1) + ' ppm)') + '</div>'; }
   function calc(stats, useOver, ctx) {
     var A = 0, mn = 1e18, mx = -1e18;
     stats.forEach(function(s) { A += s.acres; if (s.mean < mn) mn = s.mean; if (s.mean > mx) mx = s.mean; });
@@ -1227,7 +1230,9 @@ async function initZones() {
     else if (S.method === 'average') raw = t.map(function(v) { return S.avg * (1 + S.spread / 100 * (v - tb)); });
     else if (S.method === 'soil') {
       var Q = sl(), zm = ctx && window.soilZoneMeans ? window.soilZoneMeans(ctx.fid, ctx.geo, Q.batch, Q.an) : null;
-      raw = stats.map(function(s) { var z = zm && zm.zones[s.zone], v = z ? z.mean : (zm ? zm.fieldMean : null); if (v === null) return Q.base; return Math.min(Q.max, Math.max(Q.min, Q.base + Q.factor * (Q.target - v))); });
+      var cf = sf(Q), u = stats.map(function(s) { var z = zm && zm.zones[s.zone], v = z ? z.mean : (zm ? zm.fieldMean : null); if (v === null) return Q.base; return Q.base + Q.factor * (Q.target - v * cf); }), cl = function(x) { return Math.min(Q.max, Math.max(Q.min, x)); }, sh = 0;
+      if (Q.avg > 0 && A > 0) { var b0 = -10000, b1 = 10000, bk, bm, bs; for (bk = 0; bk < 50; bk++) { bm = (b0 + b1) / 2; bs = 0; stats.forEach(function(s, i) { bs += s.acres * cl(u[i] + bm); }); if (bs / A < Q.avg) b0 = bm; else b1 = bm; } sh = (b0 + b1) / 2; }
+      raw = u.map(function(x) { return cl(x + sh); });
     }
     else {
       var mu = 0, sd = 0; stats.forEach(function(s) { mu += s.acres * s.mean; }); mu = A > 0 ? mu / A : 0;
@@ -1383,7 +1388,7 @@ async function initZones() {
     if (I.batches.indexOf(Q.batch) < 0) Q.batch = I.batches[0];
     var an = I.an[Q.batch] || []; if (an.indexOf(Q.an) < 0) Q.an = an[0] || '';
     var so = function(id, label, arr, cur) { return '<label class="rxf" style="flex:1 1 140px"><span>' + label + '</span><select id="' + id + '">' + arr.map(function(x) { return '<option value="' + esc(x) + '"' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></label>'; };
-    return so('rxSB', 'SOIL BATCH', I.batches, Q.batch) + so('rxSA', 'SOIL TEST VALUE', an, Q.an) + inp('rxST', 'TARGET', Q.target, 'test level to build to') + inp('rxSF', 'RATE PER UNIT', Q.factor, unit() + ' per 1 below target') + inp('rxSBase', 'BASE RATE', Q.base, unit() + ' at/above target') + inp('rxSMin', 'MIN', Q.min, unit()) + inp('rxSMax', 'MAX', Q.max, unit());
+    var cf0 = sf(Q); if (cf0 !== 1 && !Q.nSet && Q.target === 20 && Q.factor === 5) { Q.target = 150; Q.factor = 1; Q.nSet = true; } return so('rxSB', 'SOIL BATCH', I.batches, Q.batch) + so('rxSA', 'SOIL TEST VALUE', an, Q.an) + inp('rxST', 'TARGET', Q.target, sf(Q) !== 1 ? 'lbs N/ac to build to' : 'test level to build to') + inp('rxSF', 'RATE PER UNIT', Q.factor, unit() + ' per 1 below target') + inp('rxSBase', 'BASE RATE', Q.base, unit() + ' at/above target') + inp('rxSMin', 'MIN', Q.min, unit()) + inp('rxSMax', 'MAX', Q.max, unit()) + inp('rxSAvg', 'HOLD AVG RATE', Q.avg || 0, unit() + ' · 0 = off') + '<label class="rxf" style="flex:1 1 140px"><span>SOIL TEST UNITS</span><select id="rxSC">' + [['auto', 'Auto (nitrate to lbs/ac)'], ['on', 'ppm to lbs/ac'], ['off', 'As reported']].map(function(o) { return '<option value="' + o[0] + '"' + ((Q.conv || 'auto') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' + inp('rxSD', 'SAMPLE DEPTH', Q.depth || 12, 'inches · lb/ac = ppm × in × 0.3');
   }
   function render() {
     if (!box) return;
@@ -1419,9 +1424,9 @@ async function initZones() {
     var P = prod(S.prod), rows = rowsNow(), sm = $('rxSum'), tb = $('rxTbl'); if (!sm || !tb) return;
     if (!rows.length) { sm.innerHTML = '<div class="hint">' + (Zrow === null ? 'Loading zones…' : 'No zone data.') + '</div>'; tb.innerHTML = ''; drawLayer([]); return; }
     var szm = (S.method === 'soil' && window.soilZoneMeans && curField() && Zrow) ? window.soilZoneMeans(curField().id, Zrow.geojson, sl().batch, sl().an) : null, s = sum(rows), flat = (S.method === 'soil' ? sl().base : S.avg) * s.A, diff = s.T - flat;
-    sm.innerHTML = '<div class="rxs"><div><b>' + fr(s.avg) + '</b><span>AVG ' + unit().toUpperCase() + '</span></div><div><b>' + fr(s.lo) + ' – ' + fr(s.hi) + '</b><span>LOW – HIGH</span></div><div><b>' + (flat > 0 ? (diff >= 0 ? '+' : '−') + fmt(Math.abs(diff / flat * 100), 1) + '%' : '–') + '</b><span>VS FLAT ' + fr(S.avg) + '</span></div></div><div class="hint" style="text-align:center;margin-top:-2px;">' + fmt(s.A, 1) + ' ac · total ' + totalText(s.T) + '</div>' + (isF() ? '<div class="hint" style="text-align:center;">' + delivLine(s) + '</div>' : '');
+    sm.innerHTML = '<div class="rxs"><div><b>' + fr(s.avg) + '</b><span>AVG ' + unit().toUpperCase() + '</span></div><div><b>' + fr(s.lo) + ' – ' + fr(s.hi) + '</b><span>LOW – HIGH</span></div><div><b>' + (flat > 0 ? (diff >= 0 ? '+' : '−') + fmt(Math.abs(diff / flat * 100), 1) + '%' : '–') + '</b><span>VS FLAT ' + fr(S.avg) + '</span></div></div><div class="hint" style="text-align:center;margin-top:-2px;">' + fmt(s.A, 1) + ' ac · total ' + totalText(s.T) + '</div>' + soilLine(szm, rows) + (isF() ? '<div class="hint" style="text-align:center;">' + delivLine(s) + '</div>' : '');
     tb.innerHTML = rows.slice().sort(function(a, b) { return a.mean - b.mean; }).map(function(r) {
-      return '<div class="rxz"><div class="sw" style="background:' + rcol(r.rate, s.lo, s.hi) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac' + (szm ? ' · test ' + (szm.zones[r.zone] ? fmt(szm.zones[r.zone].mean, 1) + ' (n=' + szm.zones[r.zone].n + ')' : 'avg ' + fmt(szm.fieldMean, 1)) : '') + nutTxt(r.rate) + (r.edited ? ' · <span style="color:#ffb84d">edited</span>' : '') + '</div></div>'
+      return '<div class="rxz"><div class="sw" style="background:' + rcol(r.rate, s.lo, s.hi) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac' + (szm ? ' · test ' + (szm.zones[r.zone] ? tv(szm.zones[r.zone].mean) + ' (n=' + szm.zones[r.zone].n + ')' : 'avg ' + tv(szm.fieldMean)) : '') + nutTxt(r.rate) + (r.edited ? ' · <span style="color:#ffb84d">edited</span>' : '') + '</div></div>'
         + '<div class="st"><button data-z="' + r.zone + '" data-d="-1">−</button><input data-zv="' + r.zone + '" type="number" inputmode="decimal" step="any" value="' + r.rate + '"><button data-z="' + r.zone + '" data-d="1">+</button></div></div>';
     }).join('') + (rows.some(function(r) { return r.edited; }) ? '<div class="rxr"><button id="rxReset">RESET MY EDITS</button></div>' : '');
     Array.prototype.forEach.call(tb.querySelectorAll('button[data-z]'), function(b) {
@@ -1461,8 +1466,8 @@ async function initZones() {
     Array.prototype.forEach.call(box.querySelectorAll('button[data-m]'), function(b) { b.onclick = function() { S.method = b.getAttribute('data-m'); render(); }; });
     bind('rxLow', 'low', function(v) { return num(v, 0); }); bind('rxHigh', 'high', function(v) { return num(v, 0); }); bind('rxAvg', 'avg', function(v) { return num(v, 0); });
     var sbind = function(id, key, fn, re) { var e = q(id); if (e) e.onchange = function() { sl()[key] = fn(this.value); if (re) render(); else refresh(); }; };
-    sbind('rxSB', 'batch', String, true); sbind('rxSA', 'an', String, true);
-    ['rxST:target', 'rxSF:factor', 'rxSBase:base', 'rxSMin:min', 'rxSMax:max'].forEach(function(p) { var a = p.split(':'); var e = q(a[0]); if (e) e.oninput = e.onchange = function() { var v = parseFloat(this.value); sl()[a[1]] = isFinite(v) ? v : 0; refresh(); }; });
+    sbind('rxSB', 'batch', String, true); sbind('rxSA', 'an', String, true); sbind('rxSC', 'conv', String, true);
+    ['rxST:target', 'rxSF:factor', 'rxSBase:base', 'rxSMin:min', 'rxSMax:max', 'rxSD:depth', 'rxSAvg:avg'].forEach(function(p) { var a = p.split(':'); var e = q(a[0]); if (e) e.oninput = e.onchange = function() { var v = parseFloat(this.value); sl()[a[1]] = isFinite(v) ? v : 0; refresh(); }; });
     bind('rxSpr', 'spread', function(v) { return num(v, 0); }); bind('rxCap', 'cap', function(v) { return num(v, 0); });
     bind('rxStep', 'step', function(v) { var x = num(v, 1); return x > 0 ? x : 1; });
     if (q('rxCol')) q('rxCol').onchange = function() { S.col = (this.value || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE'; this.value = S.col; };
