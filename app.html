@@ -6848,7 +6848,7 @@ initAuth();
   var ov = null, mk = null, cur = null, busy = false, mode = 'crop', data = null;
   var K = 5, KOPTS = [3, 5, 7, 9, 12];
   var RAMPS = {
-    crop: [[215,48,39],[244,109,67],[253,174,97],[254,224,139],[171,217,233],[116,173,209],[69,117,180],[49,54,149]],
+    crop: [[190,15,25],[235,70,20],[250,150,25],[250,225,40],[150,210,50],[40,160,70],[25,185,185],[30,110,220],[20,35,150]],
     soil: [[240,228,196],[232,211,162],[207,174,114],[186,148,92],[166,124,74],[140,100,58],[110,74,42],[74,47,26]]
   };
   function ramp(which, n) {
@@ -7057,6 +7057,7 @@ initAuth();
     var sm = new Float32Array(size).fill(NaN), y, x, dy, dx, a, c, v2, pp;
     for (y = 3; y < H - 3; y++) for (x = 3; x < W - 3; x++) { pp = y * W + x; if (isNaN(score[pp])) continue; a = 0; c = 0;
       for (dy = -3; dy <= 3; dy++) for (dx = -3; dx <= 3; dx++) { v2 = score[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm[pp] = a / c; }
+    if (K >= 9) { var passes = K >= 16 ? 3 : 1, ps, sm2; for (ps = 0; ps < passes; ps++) { sm2 = sm.slice(); for (y = 3; y < H - 3; y++) for (x = 3; x < W - 3; x++) { pp = y * W + x; if (isNaN(sm[pp])) continue; a = 0; c = 0; for (dy = -3; dy <= 3; dy++) for (dx = -3; dx <= 3; dx++) { v2 = sm[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm2[pp] = a / c; } sm = sm2; } }
     var vals = []; for (p = 0; p < size; p++) if (!isNaN(sm[p])) vals.push(sm[p]);
     if (vals.length < 30) { panel('Not enough clear pixels inside this field for ' + S.title.toLowerCase() + ' zones.'); return; }
     var sv = vals.slice().sort(function(a, b) { return a - b; }), qv = function(q) { return sv[Math.min(sv.length - 1, Math.floor(q * sv.length))]; };
