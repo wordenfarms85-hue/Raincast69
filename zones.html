@@ -1439,7 +1439,7 @@ async function initZones() {
     render();
   }
   async function build() {
-    var P = prod(S.prod), ids = selIds(), cur = curField(), items = [], csv = ['Field,Zone,Zone name,Acres,Rate,Unit,Product,Rate x acres' + (isF() ? ',N lbs/ac,P2O5 lbs/ac,K2O lbs/ac,S lbs/ac' : '')], used = {}, miss = 0, col = (S.col || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE';
+    var P = prod(S.prod), ids = selIds(), cur = curField(), items = [], csv = ['Field,Zone,Zone name,Acres,Rate,Unit,Product,Rate x acres' + (isF() ? ',' + ['N', 'P2O5', 'K2O', 'S'].concat(others().map(function(x) { return x.k; })).map(function(k) { return k + ' lbs/ac'; }).join(',') : '')], used = {}, miss = 0, col = (S.col || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE';
     var pl = isF() ? 'Fert_' + gradeStr() : P.label.replace(/[^A-Za-z0-9]+/g, ''), pname = isF() ? 'Fert ' + gradeStr() : P.label, nn = ['N', 'P2O5', 'K2O', 'S'].concat(others().map(function(x) { return x.k; }));
     for (var i = 0; i < ids.length; i++) {
       var f = fields.filter(function(x) { return x.id === ids[i]; })[0]; if (!f) continue;
@@ -1449,7 +1449,7 @@ async function initZones() {
       if (used[base]) { used[base]++; base += '_' + used[base]; } else used[base] = 1;
       var fc = row.geojson, data = fc.features.map(function(ft) { var r = by[ft.properties.zone]; var rv = r ? r.rate : S.avg, row = [outRate(rv).toFixed(2), pname, outUnit(), ft.properties.zone, r ? r.name : '', f.name, (r ? r.acres : 0).toFixed(2), S.year]; if (isF()) { var dd = deliver(toL(rv)); nn.forEach(function(k) { row.push((dd[k] || 0).toFixed(2)); }); } return row; });
       items.push({ base: base, fc: fc, cols: [[col, 'N', 12, 2], ['PRODUCT', 'C', 24, 0], ['UNIT', 'C', 14, 0], ['ZONE', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['YEAR', 'N', 4, 0]].concat(isF() ? nn.map(function(k) { return [k + '_LBS', 'N', 12, 2]; }) : []), rows: data });
-      rows.forEach(function(r) { csv.push([JSON.stringify(f.name), r.zone, JSON.stringify(r.name), r.acres.toFixed(2), outRate(r.rate).toFixed(2), outUnit(), JSON.stringify(pname), (outRate(r.rate) * r.acres).toFixed(1)].concat(isF() ? (function() { var d = deliver(toL(r.rate)); return [d.N, d.P2O5, d.K2O, d.S].map(function(x) { return x.toFixed(1); }); })() : []).join(',')); });
+      rows.forEach(function(r) { csv.push([JSON.stringify(f.name), r.zone, JSON.stringify(r.name), r.acres.toFixed(2), outRate(r.rate).toFixed(2), outUnit(), JSON.stringify(pname), (outRate(r.rate) * r.acres).toFixed(1)].concat(isF() ? (function() { var d = deliver(toL(r.rate)); return nn.map(function(k) { return (d[k] || 0).toFixed(2); }); })() : []).join(',')); });
     }
     if (!items.length) throw new Error('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to export.');
     var name = items.length === 1 ? items[0].base + '.zip' : 'Rx_' + pl + '_' + S.year + '_' + items.length + 'fields.zip';
