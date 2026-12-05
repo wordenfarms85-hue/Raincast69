@@ -1170,7 +1170,7 @@ async function initZones() {
     var enc = new TextEncoder(), files = [];
     items.forEach(function(it) {
       var sh = shpWrite(it.fc);
-      files.push({ name: it.base + '.shp', data: sh.shp }, { name: it.base + '.shx', data: sh.shx }, { name: it.base + '.dbf', data: dbfGen(it.cols, it.rows) }, { name: it.base + '.prj', data: enc.encode(PRJ) }, { name: it.base + '.cpg', data: enc.encode('UTF-8') });
+      files.push({ name: it.base + '.shp', data: sh.shp }, { name: it.base + '.shx', data: sh.shx }, { name: it.base + '.dbf', data: dbfGen(it.cols, it.rows) }, { name: it.base + '.prj', data: enc.encode(PRJ) });
     });
     if (csv) files.push({ name: csvName, data: enc.encode(csv) });
     return zipStore(files);
@@ -1531,7 +1531,7 @@ async function initZones() {
     }
     if (!items.length) throw new Error('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to export.');
     var name = items.length === 1 ? items[0].base + '.zip' : 'Rx_' + pl + '_' + S.year + '_' + items.length + 'fields.zip';
-    return { blob: window.zoneRxZip(items, csv.join('\n'), 'RX_summary_' + pl + '_' + S.year + '.csv'), name: name, n: items.length, miss: miss };
+    return { blob: window.zoneRxZip(items, '', ''), name: name, n: items.length, miss: miss };
   }
   async function doExport(share) {
     try {
