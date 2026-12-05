@@ -155,8 +155,18 @@ async function initZones() {
   buildMap();
   if (!(await loadFields())) return;
   fillFarms(); drawBoundaries(); renderList(); renderSum();
-  var all = L.featureGroup(); Object.keys(bLayers).forEach(function(k) { bLayers[k].addTo(all); });
-  try { leafletMap.fitBounds(all.getBounds(), { padding: [30, 30] }); } catch (e) {}
+  try {
+    // frame the main cluster of fields; ignore far-away strays (test fields, other states)
+    var fl = fields.filter(function(f) { return f.lat && f.lon && bLayers[f.id]; });
+    var med = function(a) { a = a.slice().sort(function(x, y) { return x - y; }); return a[a.length >> 1]; };
+    var ml = med(fl.map(function(f) { return f.lat; })), mo = med(fl.map(function(f) { return f.lon; }));
+    var bb = null;
+    fl.forEach(function(f) {
+      if (Math.sqrt(Math.pow(f.lat - ml, 2) + Math.pow((f.lon - mo) * 0.77, 2)) > 1.5) return;
+      var b = bLayers[f.id].getBounds(); bb = bb ? bb.extend(b) : L.latLngBounds(b.getSouthWest(), b.getNorthEast());
+    });
+    if (bb) leafletMap.fitBounds(bb, { padding: [30, 30], animate: false });
+  } catch (e) {}
   await refreshModes();
   setInterval(refreshModes, 20000);
   var want = (new URLSearchParams(location.search)).get('field');
