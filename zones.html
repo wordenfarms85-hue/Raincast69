@@ -1262,9 +1262,33 @@ async function initZones() {
   }
   function nutTxt(v) { if (!isF()) return ''; var d = deliver(toL(v)), p = []; ['N', 'P2O5', 'K2O', 'S'].forEach(function(k) { if (d[k] >= 0.05) p.push(k + ' ' + fmt(d[k], 0)); }); return p.length ? ' · ' + p.join(' / ') : ''; }
   function delivLine(s) { var d = deliver(toL(s.T)), ks = Object.keys(d).filter(function(k) { return d[k] > 0.05; }); if (!ks.length) return ''; return 'Delivers lbs/ac: ' + ks.map(function(k) { return k + ' ' + fmt(d[k] / s.A, 1); }).join(' · ') + ' · field totals lbs: ' + ks.map(function(k) { return k + ' ' + fmt(d[k], 0); }).join(' · '); }
+  var PRESETS = [
+    ['Urea 46-0-0', 46, 0, 0, 0, '', 0], ['UAN 28% 28-0-0', 28, 0, 0, 0, '', 10.67], ['UAN 32% 32-0-0', 32, 0, 0, 0, '', 11.06],
+    ['UAN 30% 30-0-0', 30, 0, 0, 0, '', 10.9], ['Anhydrous 82-0-0', 82, 0, 0, 0, '', 0], ['Ammonium sulfate 21-0-0-24', 21, 0, 0, 24, '', 0],
+    ['DAP 18-46-0', 18, 46, 0, 0, '', 0], ['MAP 11-52-0', 11, 52, 0, 0, '', 0], ['10-34-0 (APP liquid)', 10, 34, 0, 0, '', 11.65],
+    ['Potash 0-0-60', 0, 0, 60, 0, '', 0], ['ATS 12-0-0-26', 12, 0, 0, 26, '', 11.1], ['Ammonium nitrate 34-0-0', 34, 0, 0, 0, '', 0],
+    ['Gypsum 0-0-0-17', 0, 0, 0, 17, 'CA 22', 0], ['Pell lime (CCE 90%)', 0, 0, 0, 0, '', 0]
+  ];
+  function blendsGet() { try { return JSON.parse(localStorage.getItem('agri_blends') || '[]') || []; } catch (e) { return []; } }
+  function blendsSet(a) { try { localStorage.setItem('agri_blends', JSON.stringify(a)); } catch (e) {} }
+  function blendUi() {
+    var sv = blendsGet(), o = '<option value="">— pick a preset or saved blend —</option><optgroup label="COMMON PRODUCTS">';
+    PRESETS.forEach(function(p, i) { if (i < PRESETS.length - 1) o += '<option value="p' + i + '">' + esc(p[0]) + '</option>'; });
+    o += '</optgroup>';
+    if (sv.length) { o += '<optgroup label="MY SAVED BLENDS">'; sv.forEach(function(b, i) { o += '<option value="s' + i + '">' + esc(b.name) + '</option>'; }); o += '</optgroup>'; }
+    return '<div class="rxr"><label class="rxf" style="flex:2 1 200px"><span>PRESETS / SAVED BLENDS</span><select id="rxPre">' + o + '</select></label><button id="rxPreDel" style="flex:0 0 auto">DELETE SAVED</button></div>'
+      + '<div class="rxr"><label class="rxf" style="flex:2 1 160px"><span>SAVE THIS ANALYSIS AS</span><input id="rxBName" type="text" placeholder="e.g. My 30-0-0-3 from Co-op" autocapitalize="off"></label><button id="rxBSave" style="flex:0 0 auto">SAVE BLEND</button></div>';
+  }
+  function applyAn(n, p, k, s2, o, dens) {
+    S.an.n = n; S.an.p = p; S.an.k = k; S.an.s = s2; S.an.o = o || '';
+    if (dens > 0) S.dens = dens;
+    if (S.basis !== 'product' && pct(S.basis) <= 0) S.basis = 'product';
+    render();
+  }
   function fertBlock() {
     if (!isF()) return '';
     var a = S.an, h = '<div style="border:1px solid #16304f;border-radius:6px;padding:6px;margin:6px 0;"><div class="hint" style="margin:0 0 4px;">FERTILIZER ANALYSIS — type a grade like 30-0-0-3, or fill the boxes</div>';
+    h += blendUi();
     h += '<div class="rxr"><label class="rxf"><span>GRADE (N-P-K-S)</span><input id="rxGrade" type="text" value="' + gradeStr() + '" autocapitalize="off"><i>28-0-0-5 · 11-52-0-0 · 10-34-0-0</i></label></div>';
     h += '<div class="rxr">' + inp('rxAn_n', 'N %', a.n, '') + inp('rxAn_p', 'P2O5 %', a.p, '') + inp('rxAn_k', 'K2O %', a.k, '') + inp('rxAn_s', 'S %', a.s, '') + '</div>';
     h += '<div class="rxr"><label class="rxf" style="flex:2 1 160px"><span>OTHER NUTRIENTS %</span><input id="rxAn_o" type="text" value="' + esc(a.o) + '" autocapitalize="off"><i>Zn 1, B 0.5, Mg 2 — any you like</i></label></div>';
@@ -1405,6 +1429,19 @@ async function initZones() {
     if (q('rxYear')) q('rxYear').onchange = function() { S.year = parseInt(this.value, 10) || S.year; };
     if (q('rxGrade')) q('rxGrade').onchange = function() { var m = this.value.split(/[^0-9.]+/).filter(function(x) { return x !== ''; }).map(parseFloat); if (m.length) { S.an.n = m[0] || 0; S.an.p = m[1] || 0; S.an.k = m[2] || 0; S.an.s = m[3] || 0; } render(); };
     ['n', 'p', 'k', 's'].forEach(function(k) { var e = q('rxAn_' + k); if (e) e.onchange = function() { S.an[k] = Math.max(0, num(this.value, 0)); render(); }; });
+    if (q('rxPre')) q('rxPre').onchange = function() {
+      var v = this.value; if (!v) return;
+      if (v[0] === 'p') { var p = PRESETS[+v.slice(1)]; applyAn(p[1], p[2], p[3], p[4], p[5], p[6]); }
+      else { var b = blendsGet()[+v.slice(1)]; if (b) applyAn(b.n, b.p, b.k, b.s, b.o, b.dens); }
+    };
+    if (q('rxBSave')) q('rxBSave').onclick = function() {
+      var nm = (q('rxBName').value || '').trim() || gradeStr(), a = blendsGet().filter(function(b) { return b.name !== nm; });
+      a.push({ name: nm, n: S.an.n, p: S.an.p, k: S.an.k, s: S.an.s, o: S.an.o, dens: S.dens }); blendsSet(a); render();
+    };
+    if (q('rxPreDel')) q('rxPreDel').onclick = function() {
+      var v = q('rxPre').value; if (!v || v[0] !== 's') return;
+      var a = blendsGet(); a.splice(+v.slice(1), 1); blendsSet(a); render();
+    };
     if (q('rxAn_o')) q('rxAn_o').onchange = function() { S.an.o = this.value; render(); };
     if (q('rxBasis')) q('rxBasis').onchange = function() { var v = this.value; if (!changeUnits(function() { S.basis = v; })) S.msg = 'That nutrient is 0% in this analysis.'; render(); };
     if (q('rxPunit')) q('rxPunit').onchange = function() { var v = this.value; changeUnits(function() { S.punit = v; }); render(); };
