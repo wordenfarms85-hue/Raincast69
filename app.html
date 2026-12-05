@@ -1223,6 +1223,23 @@ function harvestCleanup() {
   if (cleared.length) setTimeout(function() { setStatus('Out of season, so crop data was cleared for: ' + cleared.join(', ') + '. Pick a crop when you plant, or tick KEEP CROP in the sidebar to hold it.', 'ok'); }, 1500);
 }
 
+window.fitFieldsExtent = function() {
+  try {
+    if (!leafletMap) return false;
+    var pts = [];
+    fields.forEach(function(f) {
+      if (!fieldInFarm(f)) return;
+      var ring = f.boundary && f.boundary.coordinates && f.boundary.coordinates[0];
+      if (ring && ring[0] && typeof ring[0][0] !== 'number') ring = ring[0];
+      if (ring && ring.length) ring.forEach(function(c) { pts.push([c[1], c[0]]); });
+      else if (f.lat && f.lon) pts.push([f.lat, f.lon]);
+    });
+    if (!pts.length) return false;
+    leafletMap.invalidateSize();
+    leafletMap.fitBounds(L.latLngBounds(pts), { maxZoom: 14, padding: [24, 24] });
+    return true;
+  } catch (e) { return false; }
+};
 async function loadFieldsFromDB() {
   if (!currentUser || guestMode) return;
   var res = await supa.from('fields').select('*').order('created_at', {ascending:true});
@@ -1242,6 +1259,7 @@ async function loadFieldsFromDB() {
   harvestCleanup();
   renderTags();
   renderMapPins();
+  if (!window.__didFit) { window.__didFit = true; try { window.fitFieldsExtent(); } catch (e) {} }
   // saved-fields list and its per-field precip badges removed (fields live in the sidebar)
 }
 
