@@ -1226,17 +1226,22 @@ function harvestCleanup() {
 window.fitFieldsExtent = function() {
   try {
     if (!leafletMap) return false;
+    var list = fields.filter(function(f) { return fieldInFarm(f) && f.lat && f.lon; });
+    if (!list.length) return false;
+    // ignore far-away strays (test fields, other states): keep fields within ~100 mi of the middle of the pack
+    var med = function(a) { a = a.slice().sort(function(x, y) { return x - y; }); return a[a.length >> 1]; };
+    var ml = med(list.map(function(f) { return f.lat; })), mo = med(list.map(function(f) { return f.lon; }));
+    var near = list.filter(function(f) { return Math.sqrt(Math.pow(f.lat - ml, 2) + Math.pow((f.lon - mo) * 0.77, 2)) <= 1.5; });
     var pts = [];
-    fields.forEach(function(f) {
-      if (!fieldInFarm(f)) return;
+    near.forEach(function(f) {
       var ring = f.boundary && f.boundary.coordinates && f.boundary.coordinates[0];
       if (ring && ring[0] && typeof ring[0][0] !== 'number') ring = ring[0];
       if (ring && ring.length) ring.forEach(function(c) { pts.push([c[1], c[0]]); });
-      else if (f.lat && f.lon) pts.push([f.lat, f.lon]);
+      else pts.push([f.lat, f.lon]);
     });
     if (!pts.length) return false;
     leafletMap.invalidateSize();
-    leafletMap.fitBounds(L.latLngBounds(pts), { maxZoom: 14, padding: [24, 24] });
+    leafletMap.fitBounds(L.latLngBounds(pts), { maxZoom: 14, padding: [24, 24], animate: false });
     return true;
   } catch (e) { return false; }
 };
