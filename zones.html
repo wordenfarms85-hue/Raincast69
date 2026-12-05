@@ -1217,6 +1217,16 @@ async function initZones() {
   function remember() { try { var o = {}; KEYS.forEach(function(k) { if (k !== 'over' && k !== 'year') o[k] = S[k]; }); localStorage.setItem('agricast_rx_' + S.prod, JSON.stringify(o)); } catch (e) {} }
   function sl() { return S.soil || (S.soil = { batch: '', an: '', target: 20, factor: 5, base: 0, min: 0, max: 200, depth: 12, conv: 'auto', avg: 0 }); }
   function sf(Q) { var on = Q.conv === 'on' || (Q.conv !== 'off' && /nitr|no3/i.test(Q.an || '')); return on ? (Q.depth > 0 ? Q.depth : 12) * 0.3 : 1; }
+  function fertTip(r) {
+    var h = '', f = curField();
+    if (S.method === 'soil' && window.soilZoneMeans && f && Zrow) { var zm = window.soilZoneMeans(f.id, Zrow.geojson, sl().batch, sl().an); if (zm) { var z = zm.zones[r.zone]; h = '<br>Soil ' + esc(sl().an) + ': ' + (z ? tv(z.mean) + (z.est ? ' (nearest sample)' : ' (n=' + z.n + ')') + pmTxt(z) : 'avg ' + tv(zm.fieldMean)); } }
+    if (!isF()) return h;
+    var d = deliver(toL(r.rate)), ks = Object.keys(d).filter(function(k) { return d[k] > 0.05; }), u = outUnit(), ut = u.replace(/\/ac.*$/, ''), pr = outRate(r.rate);
+    var o = '<br>Product ' + esc(gradeStr()) + ': ' + fmt(pr, 1) + ' ' + u;
+    if (ks.length) o += '<br>Delivers lbs/ac: ' + ks.map(function(k) { return k + ' ' + fmt(d[k], 1); }).join(' · ');
+    o += '<br>Zone total: ' + fmt(pr * r.acres, 0) + ' ' + ut + (ks.length ? ' · ' + ks.map(function(k) { return k + ' ' + fmt(d[k] * r.acres, 0); }).join(' · ') + ' lbs' : '');
+    return o + h;
+  }
   function pmTxt(z) { if (!z || z.pm == null) return ''; var f = sf(sl()); return ' ±' + (f === 1 ? fmt(z.pm, 1) : fmt(z.pm * f, 0) + ' lb/ac'); }
   function tv(v) { var f = sf(sl()); return f === 1 ? fmt(v, 1) : fmt(v * f, 0) + ' lb/ac (' + fmt(v, 1) + ' ppm)'; }
   function soilLine(zm, rows) { if (!zm) return ''; var Q = sl(), f = sf(Q), A = 0, w = 0, lo = 1e18, hi = -1e18, any = false; rows.forEach(function(r) { var z = zm.zones[r.zone], v = z ? z.mean : zm.fieldMean; if (v === null || v === undefined) return; any = true; A += r.acres; w += r.acres * v; if (z && !z.est) { if (v < lo) lo = v; if (v > hi) hi = v; } }); if (!any || !(A > 0)) return ''; var u = f === 1 ? '' : ' lb/ac', d = f === 1 ? 1 : 0; return '<div class="hint" style="text-align:center;color:#9fd8ef;">SOIL TEST ' + esc(Q.an) + ': avg ' + fmt(w / A * f, d) + u + (zm.sd != null ? ' ±' + fmt(zm.sd * f, d) : '') + (lo <= hi ? ' · zones ' + fmt(lo * f, d) + '–' + fmt(hi * f, d) + u : '') + (f === 1 ? '' : ' (avg ' + fmt(w / A, 1) + ' ppm)') + '</div>'; }
@@ -1370,7 +1380,7 @@ async function initZones() {
       + '#rxBox .rxz .st{display:flex;gap:4px;align-items:center}#rxBox .rxz .st button{width:34px;padding:0;font-size:16px}#rxBox .rxz .st input{width:92px;text-align:center;padding:4px}'
       + '#rxBox .hint{font-size:10px;color:#6f9fc0;margin:2px 0 6px}#rxBox details{margin:6px 0}#rxBox summary{cursor:pointer;color:#7ab8d4;padding:6px 0}'
       + '#rxBox .fl{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px}#rxBox .fl input{width:22px;min-height:22px;height:22px}'
-      + '.rxTip{background:rgba(11,18,32,.88);border:1px solid #2a5278;color:#fff;font:700 11px monospace;padding:1px 5px;box-shadow:none}.rxTip:before{display:none}.rxTipBig{font-weight:400;line-height:1.4;padding:5px 8px}';
+      + '.rxTip{background:rgba(11,18,32,.88);border:1px solid #2a5278;color:#fff;font:700 11px monospace;padding:1px 5px;box-shadow:none}.rxTip:before{display:none}.rxTipBig{font-weight:400;line-height:1.4;padding:5px 8px;white-space:nowrap}';
     document.head.appendChild(st);
   }
   function optsProd() {
@@ -1450,11 +1460,13 @@ async function initZones() {
       onEachFeature: function(ft, l) {
         var r = by[ft.properties.zone]; if (!r) return;
         var tip = '<b>' + esc(r.name) + '</b><br>' + fr(r.rate) + ' ' + unit() + '<br>' + fmt(r.acres, 1) + ' ac' + (s && s.avg ? ' · ' + (r.rate >= s.avg ? '+' : '−') + fmt(Math.abs((r.rate - s.avg) / s.avg * 100), 1) + '% vs avg' : '');
+        tip += fertTip(r);
         if (S.labels) l.bindTooltip(fr(r.rate), { permanent: true, direction: 'center', className: 'rxTip' });
         else l.bindTooltip(tip, { sticky: true, direction: 'top', className: 'rxTip rxTipBig' });
         l.bindPopup(tip);
-        l.on('mouseover', function() { l.setStyle({ stroke: true, weight: 3, color: '#ffffff' }); });
-        l.on('mouseout', function() { l.setStyle({ stroke: S.lines !== false, weight: 1, color: '#0b1220' }); });
+        var hov = null;
+        l.on('mouseover', function(e) { l.setStyle({ stroke: true, weight: 3, color: '#ffffff' }); if (S.labels) hov = L.tooltip({ direction: 'top', className: 'rxTip rxTipBig' }).setLatLng(e.latlng).setContent(tip).addTo(leafletMap); });
+        l.on('mouseout', function() { l.setStyle({ stroke: S.lines !== false, weight: 1, color: '#0b1220' }); if (hov) { leafletMap.removeLayer(hov); hov = null; } });
       }
     }).addTo(leafletMap);
   }
