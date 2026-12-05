@@ -1501,7 +1501,7 @@ async function initZones() {
   async function switchTo(reloadPlan) {
     var f = curField(); if (!f) { render(); return; }
     var my = ++tok; Zrow = null; render();
-    var ms = modesOf(f); if (ms.indexOf(S.mode) < 0) S.mode = ms[0] || '';
+    var ms = modesOf(f); if (ms.indexOf(S.mode) < 0) S.mode = (ms.indexOf('blend') >= 0 ? 'blend' : ms[0]) || '';
     if (!S.mode) { render(); return; }
     if (!Object.keys(S.sel).length) S.sel[f.id] = true;
     var row = await loadZ(f, S.mode); if (my !== tok) return;
@@ -1560,7 +1560,7 @@ async function initZones() {
     css(); if (!box) { box = document.createElement('div'); box.id = 'rxBox'; document.body.appendChild(box); }
     blendsSync(); if (window.soilClose) try { window.soilClose(); } catch (e) {}
     S.open = true; box.style.display = 'block'; var f = curField(); curId = f ? f.id : null; S.sel = {}; S.msg = '';
-    if (f) { var ms = modesOf(f); if (ms.indexOf(S.mode) < 0) S.mode = ms[0] || ''; if (!S.__init) { defaults(); S.__init = true; } }
+    if (f) { var ms = modesOf(f); if (ms.indexOf(S.mode) < 0) S.mode = (ms.indexOf('blend') >= 0 ? 'blend' : ms[0]) || ''; if (!S.__init) { defaults(); S.__init = true; } }
     switchTo(true);
   }
   window.rxClose = function() { closeRx(); };
@@ -1722,7 +1722,7 @@ async function initZones() {
     if (!bs.length) { box.innerHTML = h + '<div class="hint">No soil samples for this field yet. Import a lab CSV with a latitude and longitude for each sample.</div>'; box.className = SS.min ? 'min' : ''; wire(); drawMap(); return; }
     if (bs.indexOf(SS.batch) < 0) SS.batch = bs[0];
     var as = analytesOf(f.id, SS.batch); if (as.indexOf(SS.an) < 0) SS.an = as[0] || '';
-    var ms = (zmodes[f.id] || []).filter(function(m) { return MODEL[m]; }); if (ms.length && ms.indexOf(SS.mode) < 0) SS.mode = ms[0];
+    var ms = (zmodes[f.id] || []).filter(function(m) { return MODEL[m]; }); if (ms.length && ms.indexOf(SS.mode) < 0) SS.mode = ms.indexOf('blend') >= 0 ? 'blend' : ms[0];
     h += '<div class="rxr">' + sel('sBatch', 'BATCH', bs.map(function(b) { return [b, b]; }), SS.batch) + sel('sAn', 'VALUE', as.map(function(a) { return [a, a]; }), SS.an) + '</div>';
     if (ms.length) h += '<div class="rxr">' + sel('sMode', 'ZONES', ms.map(function(m) { return [m, MODEL[m]]; }), SS.mode) + '<button id="sLbl" style="flex:0 0 auto">' + (SS.labels ? 'LABELS: ON' : 'LABELS: OFF') + '</button></div>';
     else h += '<div class="hint">No saved zones for this field yet, so zone averages are unavailable. Dots still show.</div><div class="rxr"><button id="sLbl" style="flex:0 0 auto">' + (SS.labels ? 'LABELS: ON' : 'LABELS: OFF') + '</button></div>';
