@@ -7535,8 +7535,8 @@ initAuth();
     ba.style.cssText = b.style.cssText; ba.onclick = showAll; b.parentNode.insertBefore(ba, b.nextSibling);
     var bq = document.createElement('button'); bq.id = 'zoneQBtn'; bq.innerHTML = '&#9638; ZONE QUEUE'; bq.title = 'Admin: build crop, soil color and blend zones for several fields in a row';
     bq.style.cssText = b.style.cssText; bq.onclick = qOpen; ba.parentNode.insertBefore(bq, ba.nextSibling);
-    var bp = document.createElement('button'); bp.id = 'zonePageBtn'; bp.innerHTML = '&#8599; ZONES PAGE'; bp.title = 'Admin: open the full-screen zones page';
-    bp.style.cssText = b.style.cssText; bp.onclick = function() { var f = act(); location.href = '/zones.html' + (f && f.id ? '?field=' + encodeURIComponent(f.id) : ''); }; bq.parentNode.insertBefore(bp, bq.nextSibling); return true;
+    var bp = document.createElement('button'); bp.id = 'zonePageBtn'; bp.innerHTML = '&#8599; ZONES + RX'; bp.title = 'Admin: open the full-screen zones page (has the RX prescription tab)';
+    bp.style.cssText = b.style.cssText; bp.onclick = function() { var f = act(); location.href = '/zones.html?v=' + Date.now() + (f && f.id ? '&field=' + encodeURIComponent(f.id) : ''); }; bq.parentNode.insertBefore(bp, bq.nextSibling); return true;
   }
   var tries = 0, ti = setInterval(function() { if (add() || ++tries > 40) clearInterval(ti); }, 500);
   setInterval(function() {
