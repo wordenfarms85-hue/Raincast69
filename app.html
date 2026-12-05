@@ -7054,10 +7054,13 @@ initAuth();
       for (p = 0; p < size; p++) if (!isNaN(data.sc[p]) && !isNaN(data.ss[p])) score[p] = (data.sc[p] / sdC - data.ss[p] / sdS) / 2; unit = { k: 1, label: 'SD vs field avg', dec: 2 }; }
     say('ZONES: drawing ' + S.title.toLowerCase() + ' zones...');
     await new Promise(function(r) { setTimeout(r, 30); });
+    // 2 m resample: the imagery is 10 m native, drawn at ~2 m/px as blocks. A box blur one native cell wide is a bilinear resample, so zones follow a smooth surface instead of 10 m blocks.
+    var ppxE = 40075016.686 * Math.cos(((data.minLat + data.maxLat) / 2) * Math.PI / 180) / (256 * Math.pow(2, z)), rB = Math.max(1, Math.round((10 / ppxE - 1) / 2));
+    { var v0 = new Float32Array(size), w0 = new Float32Array(size), q0; for (q0 = 0; q0 < size; q0++) if (!isNaN(score[q0])) { v0[q0] = score[q0]; w0[q0] = 1; } v0 = bl(v0, rB); w0 = bl(w0, rB); for (q0 = 0; q0 < size; q0++) if (!isNaN(score[q0]) && w0[q0] > 0.02) score[q0] = v0[q0] / w0[q0]; }
     var sm = new Float32Array(size).fill(NaN), y, x, dy, dx, a, c, v2, pp;
     for (y = 3; y < H - 3; y++) for (x = 3; x < W - 3; x++) { pp = y * W + x; if (isNaN(score[pp])) continue; a = 0; c = 0;
       for (dy = -3; dy <= 3; dy++) for (dx = -3; dx <= 3; dx++) { v2 = score[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm[pp] = a / c; }
-    if (K >= 9) { var passes = K >= 16 ? 3 : 1, ps, sm2; for (ps = 0; ps < passes; ps++) { sm2 = sm.slice(); for (y = 3; y < H - 3; y++) for (x = 3; x < W - 3; x++) { pp = y * W + x; if (isNaN(sm[pp])) continue; a = 0; c = 0; for (dy = -3; dy <= 3; dy++) for (dx = -3; dx <= 3; dx++) { v2 = sm[pp + dy * W + dx]; if (!isNaN(v2)) { a += v2; c++; } } sm2[pp] = a / c; } sm = sm2; } }
+    if (K >= 9) { var rS = Math.max(2, Math.round((K >= 16 ? 29 : 18) / ppxE / 2)), vv = new Float32Array(size), ww = new Float32Array(size), q2; for (q2 = 0; q2 < size; q2++) if (!isNaN(sm[q2])) { vv[q2] = sm[q2]; ww[q2] = 1; } vv = bl(bl(vv, rS), rS); ww = bl(bl(ww, rS), rS); for (q2 = 0; q2 < size; q2++) if (!isNaN(sm[q2]) && ww[q2] > 0.02) sm[q2] = vv[q2] / ww[q2]; }
     var vals = []; for (p = 0; p < size; p++) if (!isNaN(sm[p])) vals.push(sm[p]);
     if (vals.length < 30) { panel('Not enough clear pixels inside this field for ' + S.title.toLowerCase() + ' zones.'); return; }
     var sv = vals.slice().sort(function(a, b) { return a - b; }), qv = function(q) { return sv[Math.min(sv.length - 1, Math.floor(q * sv.length))]; };
