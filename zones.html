@@ -1330,7 +1330,7 @@ async function initZones() {
     if (isF() && S.basis !== 'product') return fmt(T, 0) + ' lbs ' + u.split(' ')[1].replace('/ac', '') + ' · ' + fmt(toL(T), 0) + ' lbs product (' + fmt(toL(T) / 2000, 1) + ' tons)';
     return fmt(T, 0) + ' lbs · ' + fmt(T / 2000, 1) + ' tons';
   }
-  function rcol(v, lo, hi) { if (hi - lo < 1e-9) return '#7ab8d4'; var f = (v - lo) / (hi - lo); return 'hsl(' + Math.round(50 + 90 * f) + ',65%,' + Math.round(72 - 40 * f) + '%)'; }
+  function rcol(v, lo, hi) { if (hi - lo < 1e-9) return '#7ab8d4'; var f = (v - lo) / (hi - lo); var r = [[190,15,25],[235,70,20],[250,150,25],[250,225,40],[150,210,50],[40,160,70],[25,185,185],[30,110,220],[20,35,150]], x = Math.max(0, Math.min(1, f)) * (r.length - 1), lo2 = Math.floor(x), hi2 = Math.min(r.length - 1, lo2 + 1), fr = x - lo2; return 'rgb(' + [0, 1, 2].map(function(k) { return Math.round(r[lo2][k] + (r[hi2][k] - r[lo2][k]) * fr); }).join(',') + ')'; }
   function loadZ(f, mode) {
     var key = f.id + '|' + mode;
     if (!Zc[key]) Zc[key] = window.zoneDbLoad(f.id, mode).then(function(r) { if (!r) delete Zc[key]; return r; }, function(e) { delete Zc[key]; return null; });
@@ -1590,7 +1590,7 @@ async function initZones() {
   function inGeom(x, y, g) { if (!g) return false; if (g.type === 'Polygon') return inPoly(x, y, g.coordinates); if (g.type === 'MultiPolygon') return g.coordinates.some(function(p) { return inPoly(x, y, p); }); return false; }
   function bbox(g) { var a = [1e9, 1e9, -1e9, -1e9]; (function w(c) { if (typeof c[0] === 'number') { if (c[0] < a[0]) a[0] = c[0]; if (c[1] < a[1]) a[1] = c[1]; if (c[0] > a[2]) a[2] = c[0]; if (c[1] > a[3]) a[3] = c[1]; } else c.forEach(w); })(g.coordinates); return a; }
   function zoneOf(geo, lon, lat) { if (!geo || !geo.features) return null; for (var i = 0; i < geo.features.length; i++) { var ft = geo.features[i]; if (inGeom(lon, lat, ft.geometry)) return ft.properties.zone; } return null; }
-  function scol(v, lo, hi) { if (hi - lo < 1e-9) return '#7ab8d4'; var f = Math.max(0, Math.min(1, (v - lo) / (hi - lo))); return 'hsl(' + Math.round(210 - 190 * f) + ',70%,' + Math.round(55 - 5 * f) + '%)'; }
+  function scol(v, lo, hi) { if (hi - lo < 1e-9) return '#7ab8d4'; var f = (v - lo) / (hi - lo); var r = [[190,15,25],[235,70,20],[250,150,25],[250,225,40],[150,210,50],[40,160,70],[25,185,185],[30,110,220],[20,35,150]], x = Math.max(0, Math.min(1, f)) * (r.length - 1), lo2 = Math.floor(x), hi2 = Math.min(r.length - 1, lo2 + 1), fr = x - lo2; return 'rgb(' + [0, 1, 2].map(function(k) { return Math.round(r[lo2][k] + (r[hi2][k] - r[lo2][k]) * fr); }).join(',') + ')'; }
 
   // ---------- CSV ----------
   function parseCsv(t) {
