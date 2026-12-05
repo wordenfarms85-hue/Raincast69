@@ -1271,6 +1271,20 @@ async function initZones() {
   ];
   function blendsGet() { try { return JSON.parse(localStorage.getItem('agri_blends') || '[]') || []; } catch (e) { return []; } }
   function blendsSet(a) { try { localStorage.setItem('agri_blends', JSON.stringify(a)); } catch (e) {} }
+  var bSynced = false;
+  async function blendsSync() {
+    if (bSynced || !supa || !currentUser) return; bSynced = true;
+    try {
+      var r = await supa.from('fert_blends').select('name,data'); if (r.error) { bSynced = false; return; }
+      var db = (r.data || []).map(function(x) { var d = x.data || {}; d.name = x.name; return d; }), have = {};
+      db.forEach(function(b) { have[b.name] = 1; });
+      var up = blendsGet().filter(function(b) { return !have[b.name]; });
+      if (up.length) { await supa.from('fert_blends').upsert(up.map(function(b) { return { user_id: currentUser.id, name: b.name, data: b }; }), { onConflict: 'user_id,name' }); db = db.concat(up); }
+      blendsSet(db); render();
+    } catch (e) { bSynced = false; }
+  }
+  function blendPush(b) { if (supa && currentUser) supa.from('fert_blends').upsert({ user_id: currentUser.id, name: b.name, data: b, updated_at: new Date().toISOString() }, { onConflict: 'user_id,name' }).then(function() {}, function() {}); }
+  function blendDrop(nm) { if (supa && currentUser) supa.from('fert_blends').delete().eq('name', nm).then(function() {}, function() {}); }
   function blendUi() {
     var sv = blendsGet(), o = '<option value="">— pick a preset or saved blend —</option><optgroup label="COMMON PRODUCTS">';
     PRESETS.forEach(function(p, i) { if (i < PRESETS.length - 1) o += '<option value="p' + i + '">' + esc(p[0]) + '</option>'; });
@@ -1436,11 +1450,11 @@ async function initZones() {
     };
     if (q('rxBSave')) q('rxBSave').onclick = function() {
       var nm = (q('rxBName').value || '').trim() || gradeStr(), a = blendsGet().filter(function(b) { return b.name !== nm; });
-      a.push({ name: nm, n: S.an.n, p: S.an.p, k: S.an.k, s: S.an.s, o: S.an.o, dens: S.dens }); blendsSet(a); render();
+      var nb = { name: nm, n: S.an.n, p: S.an.p, k: S.an.k, s: S.an.s, o: S.an.o, dens: S.dens }; a.push(nb); blendsSet(a); blendPush(nb); render();
     };
     if (q('rxPreDel')) q('rxPreDel').onclick = function() {
       var v = q('rxPre').value; if (!v || v[0] !== 's') return;
-      var a = blendsGet(); a.splice(+v.slice(1), 1); blendsSet(a); render();
+      var a = blendsGet(), gone = a.splice(+v.slice(1), 1)[0]; blendsSet(a); if (gone) blendDrop(gone.name); render();
     };
     if (q('rxAn_o')) q('rxAn_o').onchange = function() { S.an.o = this.value; render(); };
     if (q('rxBasis')) q('rxBasis').onchange = function() { var v = this.value; if (!changeUnits(function() { S.basis = v; })) S.msg = 'That nutrient is 0% in this analysis.'; render(); };
@@ -1517,7 +1531,7 @@ async function initZones() {
   }
   function openRx() {
     css(); if (!box) { box = document.createElement('div'); box.id = 'rxBox'; document.body.appendChild(box); }
-    S.open = true; box.style.display = 'block'; var f = curField(); curId = f ? f.id : null; S.sel = {}; S.msg = '';
+    blendsSync(); S.open = true; box.style.display = 'block'; var f = curField(); curId = f ? f.id : null; S.sel = {}; S.msg = '';
     if (f) { var ms = modesOf(f); if (ms.indexOf(S.mode) < 0) S.mode = ms[0] || ''; if (!S.__init) { defaults(); S.__init = true; } }
     switchTo(true);
   }
