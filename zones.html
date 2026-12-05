@@ -1705,7 +1705,7 @@ async function initZones() {
       + '#soilBox .rxs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}#soilBox .rxs div{background:#0a1424;border:1px solid #16304f;border-radius:6px;padding:6px;text-align:center}#soilBox .rxs b{display:block;font-size:15px;color:#fff}#soilBox .rxs span{font-size:9px;color:#6f9fc0;letter-spacing:.7px}'
       + '#soilBox .rxz{display:grid;grid-template-columns:16px 1fr auto;gap:8px;align-items:center;padding:5px 0;border-top:1px solid #16304f}#soilBox .rxz .sw{width:14px;height:24px;border-radius:3px}'
       + '#soilBox .hint{font-size:10px;color:#6f9fc0;margin:2px 0 6px}#soilBox .fl{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px}#soilBox .fl input{width:22px;height:22px;min-height:22px}'
-      + '.soilTip{background:rgba(11,18,32,.9);border:1px solid #2a5278;color:#fff;font:700 11px monospace;padding:1px 5px;box-shadow:none}.soilTip:before{display:none}';
+      + '.soilTip{background:rgba(11,18,32,.9);border:1px solid #2a5278;color:#fff;font:700 11px monospace;padding:1px 5px;box-shadow:none}.soilTip:before{display:none}.soilTipBig{font-weight:400;line-height:1.4;padding:5px 8px;white-space:nowrap}';
     document.head.appendChild(st);
   }
   function sel(id, label, opts, cur) { return '<label class="rxf"><span>' + label + '</span><select id="' + id + '">' + opts.map(function(o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></label>'; }
@@ -1770,7 +1770,12 @@ async function initZones() {
       var c = L.circleMarker([s.lat, s.lon], { pane: 'soilPane', radius: 8, color: '#fff', weight: 2, fillColor: scol(v, m.lo, m.hi), fillOpacity: 1 });
       var pop = '<b>' + esc(s.sample_id || 'Sample') + '</b>' + (s.sampled_on ? ' · ' + esc(s.sampled_on) : '') + '<br>' + Object.keys(s.vals).map(function(k) { return esc(k) + ': <b>' + fmt(s.vals[k], 2) + '</b>'; }).join('<br>');
       c.bindPopup(pop);
-      if (SS.labels) c.bindTooltip(fmt(v, 1), { permanent: true, direction: 'top', offset: [0, -6], className: 'soilTip' }); else c.bindTooltip(esc(SS.an) + ': ' + fmt(v, 2), { sticky: true, direction: 'top', className: 'soilTip' });
+      if (SS.labels) {
+        c.bindTooltip(fmt(v, 1), { permanent: true, direction: 'top', offset: [0, -6], className: 'soilTip' });
+        var hov = null;
+        c.on('mouseover', function() { hov = L.tooltip({ direction: 'top', offset: [0, -12], className: 'soilTip soilTipBig' }).setLatLng(c.getLatLng()).setContent(pop).addTo(leafletMap); });
+        c.on('mouseout', function() { if (hov) { leafletMap.removeLayer(hov); hov = null; } });
+      } else c.bindTooltip(pop, { sticky: true, direction: 'top', className: 'soilTip soilTipBig' });
       c.addTo(dotL);
     });
   }
