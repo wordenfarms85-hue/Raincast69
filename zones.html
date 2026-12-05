@@ -1128,7 +1128,314 @@ async function initZones() {
     var r = await supa.from('field_zones').select('id,mode,k,created_at').eq('field_id', fieldId).order('created_at', { ascending: false });
     return r.data || [];
   };
+  function dbfGen(cols, rows) {
+    var recLen = 1, n = rows.length, d = new Date();
+    cols.forEach(function(c) { recLen += c[2]; });
+    var hLen = 33 + 32 * cols.length, buf = new Uint8Array(hLen + recLen * n + 1), dv = new DataView(buf.buffer);
+    buf[0] = 3; buf[1] = d.getFullYear() - 1900; buf[2] = d.getMonth() + 1; buf[3] = d.getDate();
+    dv.setInt32(4, n, true); dv.setInt16(8, hLen, true); dv.setInt16(10, recLen, true);
+    var p = 32;
+    cols.forEach(function(c) { var nm = c[0].slice(0, 10), i; for (i = 0; i < nm.length; i++) buf[p + i] = nm.charCodeAt(i); buf[p + 11] = c[1].charCodeAt(0); buf[p + 16] = c[2]; buf[p + 17] = c[3]; p += 32; });
+    buf[p] = 0x0d; p += 1;
+    rows.forEach(function(vals) {
+      buf[p] = 32; p += 1;
+      cols.forEach(function(c, ci) {
+        var s = vals[ci] == null ? '' : String(vals[ci]);
+        if (s.length > c[2]) s = s.slice(0, c[2]);
+        s = c[1] === 'N' ? s.padStart(c[2], ' ') : s.padEnd(c[2], ' ');
+        for (var i = 0; i < c[2]; i++) buf[p + i] = s.charCodeAt(i) & 0xff;
+        p += c[2];
+      });
+    });
+    buf[p] = 0x1a;
+    return buf;
+  }
+  window.zoneRxZip = function(items, csv, csvName) {
+    var enc = new TextEncoder(), files = [];
+    items.forEach(function(it) {
+      var sh = shpWrite(it.fc);
+      files.push({ name: it.base + '.shp', data: sh.shp }, { name: it.base + '.shx', data: sh.shx }, { name: it.base + '.dbf', data: dbfGen(it.cols, it.rows) }, { name: it.base + '.prj', data: enc.encode(PRJ) }, { name: it.base + '.cpg', data: enc.encode('UTF-8') });
+    });
+    if (csv) files.push({ name: csvName, data: enc.encode(csv) });
+    return zipStore(files);
+  };
   window.zoneDbDelete = async function(id) { await supa.from('field_zones').delete().eq('id', id); };
+})();
+</script>
+<script id="rxScript">
+(function() {
+  var PR = [
+    { id: 'corn', grp: 'Seed', label: 'Corn', unit: 'seeds/ac', base: 30000, step: 500, bag: 80000 },
+    { id: 'soy', grp: 'Seed', label: 'Soybeans', unit: 'seeds/ac', base: 130000, step: 5000, bag: 140000 },
+    { id: 'sorg', grp: 'Seed', label: 'Sorghum', unit: 'seeds/ac', base: 50000, step: 1000 },
+    { id: 'sun', grp: 'Seed', label: 'Sunflower', unit: 'seeds/ac', base: 20000, step: 500 },
+    { id: 'wheat', grp: 'Seed', label: 'Wheat', unit: 'lbs/ac', base: 60, step: 1 },
+    { id: 'mill', grp: 'Seed', label: 'Millet', unit: 'lbs/ac', base: 15, step: 0.5 },
+    { id: 'seedx', grp: 'Seed', label: 'Other seed (seeds/ac)', unit: 'seeds/ac', base: 30000, step: 500 },
+    { id: 'seedl', grp: 'Seed', label: 'Other seed (lbs/ac)', unit: 'lbs/ac', base: 50, step: 1 },
+    { id: 'n', grp: 'Fertilizer', label: 'Nitrogen (N)', unit: 'lbs N/ac', base: 100, step: 1 },
+    { id: 'p', grp: 'Fertilizer', label: 'Phosphate (P2O5)', unit: 'lbs P2O5/ac', base: 40, step: 1 },
+    { id: 'k', grp: 'Fertilizer', label: 'Potash (K2O)', unit: 'lbs K2O/ac', base: 30, step: 1 },
+    { id: 's', grp: 'Fertilizer', label: 'Sulfur (S)', unit: 'lbs S/ac', base: 10, step: 1 },
+    { id: 'lime', grp: 'Fertilizer', label: 'Lime', unit: 'tons/ac', base: 1, step: 0.1 },
+    { id: 'fert', grp: 'Fertilizer', label: 'Other fertilizer', unit: 'lbs/ac', base: 100, step: 1 }
+  ];
+  var MODEL = { crop: 'Crop zones', soil: 'Soil color', blend: 'Blend' };
+  function prod(id) { for (var i = 0; i < PR.length; i++) if (PR[i].id === id) return PR[i]; return PR[0]; }
+  var S = { open: false, prod: 'corn', mode: '', method: 'range', low: 0, high: 0, avg: 0, spread: 20, cap: 15, dir: 1, step: 500, col: 'RATE', over: {}, sel: {}, msg: '',
+    year: (function() { var d = new Date(); return d.getFullYear() + (d.getMonth() >= 7 ? 1 : 0); })() };
+  var KEYS = ['method', 'low', 'high', 'avg', 'spread', 'cap', 'dir', 'step', 'col', 'year', 'over'];
+  var Zc = {}, layer = null, curId = null, tok = 0, box = null;
+  function dec(st) { var s = String(st), i = s.indexOf('.'); return i < 0 ? 0 : s.length - i - 1; }
+  function snap(v, st) { return Number((Math.round(v / st) * st).toFixed(dec(st) + 2)); }
+  function fmt(v, d) { return Number(v).toLocaleString(undefined, { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }); }
+  function fr(v) { var P = prod(S.prod); return fmt(v, dec(S.step)); }
+  function num(v, d) { var x = parseFloat(v); return isFinite(x) ? x : d; }
+  function curField() { return (activeField !== null && fields[activeField]) ? fields[activeField] : null; }
+  function ac(f) { try { return acresOf(f) || 0; } catch (e) { return f.areaAcres || 0; } }
+  function defaults() {
+    var P = prod(S.prod);
+    S.step = P.step; S.avg = P.base; S.low = snap(P.base * 0.9, P.step); S.high = snap(P.base * 1.1, P.step); S.spread = 20; S.cap = 15; S.dir = 1; S.method = 'range'; S.over = {};
+    try { var o = JSON.parse(localStorage.getItem('agricast_rx_' + S.prod) || 'null'); if (o) KEYS.forEach(function(k) { if (k !== 'over' && k !== 'year' && o[k] != null) S[k] = o[k]; }); } catch (e) {}
+  }
+  function remember() { try { var o = {}; KEYS.forEach(function(k) { if (k !== 'over' && k !== 'year') o[k] = S[k]; }); localStorage.setItem('agricast_rx_' + S.prod, JSON.stringify(o)); } catch (e) {} }
+  function calc(stats, useOver) {
+    var A = 0, mn = 1e18, mx = -1e18;
+    stats.forEach(function(s) { A += s.acres; if (s.mean < mn) mn = s.mean; if (s.mean > mx) mx = s.mean; });
+    var rng = mx - mn;
+    var t = stats.map(function(s) { var v = rng > 1e-9 ? (s.mean - mn) / rng : 0.5; return S.dir > 0 ? v : 1 - v; });
+    var tb = 0; stats.forEach(function(s, i) { tb += s.acres * t[i]; }); tb = A > 0 ? tb / A : 0.5;
+    var raw;
+    if (S.method === 'range') raw = t.map(function(v) { return S.low + v * (S.high - S.low); });
+    else if (S.method === 'average') raw = t.map(function(v) { return S.avg * (1 + S.spread / 100 * (v - tb)); });
+    else {
+      var mu = 0, sd = 0; stats.forEach(function(s) { mu += s.acres * s.mean; }); mu = A > 0 ? mu / A : 0;
+      stats.forEach(function(s) { sd += s.acres * Math.pow(s.mean - mu, 2); }); sd = A > 0 ? Math.sqrt(sd / A) : 0;
+      var lo = S.avg * (1 - S.cap / 100), hi = S.avg * (1 + S.cap / 100);
+      raw = stats.map(function(s) { var z = sd > 1e-9 ? (s.mean - mu) / sd : 0; if (S.dir < 0) z = -z; return S.avg * (1 + 0.08 * z); });
+      for (var it = 0; it < 6; it++) {
+        raw = raw.map(function(v) { return Math.min(hi, Math.max(lo, v)); });
+        var m = 0; raw.forEach(function(v, i) { m += stats[i].acres * v; }); m = A > 0 ? m / A : S.avg;
+        var sh = S.avg - m; if (Math.abs(sh) < 1e-6) break;
+        raw = raw.map(function(v) { return v + sh; });
+      }
+      raw = raw.map(function(v) { return Math.min(hi, Math.max(lo, v)); });
+    }
+    return stats.map(function(s, i) {
+      var o = useOver ? S.over[s.zone] : null, ed = (o !== null && o !== undefined && isFinite(o));
+      return { zone: s.zone, name: s.name, acres: s.acres, mean: s.mean, rate: ed ? Number(o) : snap(Math.max(0, raw[i]), S.step), edited: ed };
+    });
+  }
+  function sum(rows) {
+    var A = 0, T = 0, lo = 1e18, hi = -1e18;
+    rows.forEach(function(r) { A += r.acres; T += r.acres * r.rate; if (r.rate < lo) lo = r.rate; if (r.rate > hi) hi = r.rate; });
+    return { A: A, T: T, avg: A > 0 ? T / A : 0, lo: rows.length ? lo : 0, hi: rows.length ? hi : 0 };
+  }
+  function totalText(T) {
+    var P = prod(S.prod);
+    if (P.unit === 'seeds/ac') { var s = fmt(T / 1e6, 2) + ' M seeds'; if (P.bag) s += ' · ' + fmt(T / P.bag, 0) + ' bags'; return s; }
+    if (P.unit === 'tons/ac') return fmt(T, 1) + ' tons';
+    return fmt(T, 0) + ' lbs · ' + fmt(T / 2000, 1) + ' tons';
+  }
+  function rcol(v, lo, hi) { if (hi - lo < 1e-9) return '#7ab8d4'; var f = (v - lo) / (hi - lo); return 'hsl(' + Math.round(50 + 90 * f) + ',65%,' + Math.round(72 - 40 * f) + '%)'; }
+  function loadZ(f, mode) {
+    var key = f.id + '|' + mode;
+    if (!Zc[key]) Zc[key] = window.zoneDbLoad(f.id, mode).then(function(r) { if (!r) delete Zc[key]; return r; }, function(e) { delete Zc[key]; return null; });
+    return Zc[key];
+  }
+  function modesOf(f) { return (zmodes[f.id] || []).filter(function(m) { return MODEL[m]; }); }
+  function curRows() {
+    var f = curField(); if (!f) return null;
+    var z = Zc[f.id + '|' + S.mode]; if (!z || !z.then) return null;
+    return z.rows ? z.rows : null;
+  }
+  var Zrow = null; // resolved row for current field+mode
+  function rowsNow() { return Zrow && Zrow.stats && Zrow.stats.length ? calc(Zrow.stats, true) : []; }
+
+  // ---------- UI ----------
+  function css() {
+    if (document.getElementById('rxCss')) return;
+    var st = document.createElement('style'); st.id = 'rxCss';
+    st.textContent = '#rxBox{position:fixed;left:8px;right:8px;bottom:8px;max-height:62vh;overflow:auto;z-index:9999;background:#0d1520;border:1px solid #b45309;color:#cfe8f5;font:12px/1.4 monospace;padding:10px;border-radius:6px;display:none;-webkit-overflow-scrolling:touch}'
+      + '@media(min-width:761px){#rxBox{left:316px;right:auto;width:430px}}'
+      + '#rxBox.min{max-height:none}#rxBox.min>*:not(.rxh):not(#rxSum){display:none}#rxBox .rxh{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}#rxBox .rxh b{color:#ffb84d;letter-spacing:1px}'
+      + '#rxBox button{background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font:11px monospace;padding:0 10px;min-height:36px;cursor:pointer;border-radius:4px}'
+      + '#rxBox button.on{background:#b45309;border-color:#b45309;color:#fff}#rxBox button.go{background:#00c8ff;border-color:#00c8ff;color:#000;font-weight:700}'
+      + '#rxBox select,#rxBox input{background:#0a1424;border:1px solid #2a5278;color:#e6f1fb;font:16px monospace;padding:6px;border-radius:4px;min-height:36px;box-sizing:border-box}'
+      + '#rxBox .rxr{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;align-items:center}#rxBox .rxr>*{flex:1 1 auto}'
+      + '#rxBox .rxf{display:flex;flex-direction:column;flex:1 1 90px;min-width:84px;font-size:10px;color:#7ab8d4;letter-spacing:.6px}#rxBox .rxf input{width:100%}#rxBox .rxf i{font-style:normal;color:#6f9fc0;font-size:10px;margin-top:2px}'
+      + '#rxBox .rxs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}#rxBox .rxs div{background:#0a1424;border:1px solid #16304f;border-radius:6px;padding:6px;text-align:center}#rxBox .rxs b{display:block;font-size:15px;color:#fff}#rxBox .rxs span{font-size:9px;color:#6f9fc0;letter-spacing:.7px}'
+      + '#rxBox .rxz{display:grid;grid-template-columns:16px 1fr auto;gap:8px;align-items:center;padding:5px 0;border-top:1px solid #16304f}#rxBox .rxz .sw{width:14px;height:28px;border-radius:3px}'
+      + '#rxBox .rxz .st{display:flex;gap:4px;align-items:center}#rxBox .rxz .st button{width:34px;padding:0;font-size:16px}#rxBox .rxz .st input{width:92px;text-align:center;padding:4px}'
+      + '#rxBox .hint{font-size:10px;color:#6f9fc0;margin:2px 0 6px}#rxBox details{margin:6px 0}#rxBox summary{cursor:pointer;color:#7ab8d4;padding:6px 0}'
+      + '#rxBox .fl{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px}#rxBox .fl input{width:22px;min-height:22px;height:22px}'
+      + '.rxTip{background:rgba(11,18,32,.88);border:1px solid #2a5278;color:#fff;font:700 11px monospace;padding:1px 5px;box-shadow:none}.rxTip:before{display:none}';
+    document.head.appendChild(st);
+  }
+  function optsProd() {
+    var g = {}, h = '';
+    PR.forEach(function(p) { (g[p.grp] = g[p.grp] || []).push(p); });
+    Object.keys(g).forEach(function(k) { h += '<optgroup label="' + k + '">' + g[k].map(function(p) { return '<option value="' + p.id + '"' + (p.id === S.prod ? ' selected' : '') + '>' + p.label + '</option>'; }).join('') + '</optgroup>'; });
+    return h;
+  }
+  function inp(id, label, val, unit) { return '<label class="rxf"><span>' + label + '</span><input id="' + id + '" type="number" inputmode="decimal" step="any" value="' + val + '"><i>' + unit + '</i></label>'; }
+  function render() {
+    if (!box) return;
+    var f = curField(), P = prod(S.prod), h = '';
+    h += '<div class="rxh"><b>▤ RX PLAN</b><span><button id="rxMin">' + (S.min ? '▴ OPEN' : '▾ MAP') + '</button> <button id="rxClose">✕</button></span></div>';
+    if (!f) { box.innerHTML = h + '<div class="hint">Tap a field first.</div>'; return; }
+    var ms = modesOf(f);
+    if (!ms.length) { box.innerHTML = h + '<div style="margin:6px 0;"><b style="color:#fff">' + esc(f.name) + '</b></div><div class="hint">No saved zones for this field yet. Build zones first (ZONES or ZONE QUEUE), then come back.</div>'; return; }
+    h += '<div style="color:#fff;font-size:14px;margin-bottom:4px;"><b>' + esc(f.name) + '</b> <span style="color:#6f9fc0;font-size:11px;">' + (ac(f) ? fmt(ac(f), 1) + ' ac' : '') + (Zrow ? ' · ' + Zrow.k + ' zones' : '') + '</span></div>';
+    h += '<div class="rxr"><select id="rxMode">' + ms.map(function(m) { return '<option value="' + m + '"' + (m === S.mode ? ' selected' : '') + '>' + MODEL[m] + '</option>'; }).join('') + '</select><select id="rxProd">' + optsProd() + '</select></div>';
+    h += '<div class="rxr">' + ['range', 'average', 'auto'].map(function(m) { return '<button data-m="' + m + '" class="' + (S.method === m ? 'on' : '') + '">' + m.toUpperCase() + '</button>'; }).join('') + '</div>';
+    h += '<div class="hint">' + (S.method === 'range' ? 'Set the lowest and highest rate. Zones spread between them by score.' : S.method === 'average' ? 'Hold the average. Spread sets how far the low and high zones swing (low to high, as % of average).' : 'Zones scale by how different they are, capped at a max swing, average held. Wide on fields with big contrast.') + '</div>';
+    h += '<div class="rxr">';
+    if (S.method === 'range') h += inp('rxLow', 'LOW', S.low, P.unit) + inp('rxHigh', 'HIGH', S.high, P.unit) + inp('rxAvg', 'BASE (flat)', S.avg, P.unit);
+    else if (S.method === 'average') h += inp('rxAvg', 'AVERAGE', S.avg, P.unit) + inp('rxSpr', 'SPREAD %', S.spread, 'low→high');
+    else h += inp('rxAvg', 'AVERAGE', S.avg, P.unit) + inp('rxCap', 'MAX SWING ±%', S.cap, 'cap');
+    h += inp('rxStep', 'ROUND TO', S.step, 'monitor step') + '</div>';
+    h += '<div class="rxr"><button id="rxDir">' + (S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼') + '</button></div>';
+    h += '<div id="rxSum"></div><div id="rxTbl"></div>';
+    var fl = fields.filter(function(x) { return inFarm(x) && x.boundary && (zmodes[x.id] || []).indexOf(S.mode) >= 0; }).sort(function(a, b) { return String(a.name).toLowerCase() < String(b.name).toLowerCase() ? -1 : 1; });
+    var nsel = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length;
+    h += '<details id="rxFl"><summary>FIELDS TO EXPORT (<span id="rxN">' + nsel + '</span>) — tap to pick several</summary><div class="rxr"><button id="rxAll">ALL ' + fl.length + '</button><button id="rxOne">JUST THIS FIELD</button></div>'
+      + fl.map(function(x) { return '<label class="fl"><input type="checkbox" data-f="' + x.id + '"' + (S.sel[x.id] ? ' checked' : '') + '><span>' + esc(x.name) + '</span><span style="margin-left:auto;color:#6f9fc0;">' + (ac(x) ? fmt(ac(x), 0) + ' ac' : '') + '</span></label>'; }).join('') + '</details>';
+    h += '<details><summary>FILE OPTIONS</summary><div class="rxr">' + '<label class="rxf"><span>RATE COLUMN NAME</span><input id="rxCol" type="text" value="' + esc(S.col) + '" maxlength="10" autocapitalize="off"><i>RATE works for most monitors; rename if yours asks</i></label>'
+      + '<label class="rxf"><span>YEAR</span><input id="rxYear" type="number" inputmode="numeric" value="' + S.year + '"></label></div></details>';
+    h += '<div class="rxr"><button id="rxShare" class="go">SHARE FILE</button><button id="rxDl">DOWNLOAD</button><button id="rxSave">SAVE PLAN</button></div><div id="rxMsg" class="hint">' + esc(S.msg) + '</div>';
+    box.innerHTML = h; box.className = S.min ? 'min' : '';
+    wire(); refresh();
+  }
+  function refresh() {
+    var P = prod(S.prod), rows = rowsNow(), sm = $('rxSum'), tb = $('rxTbl'); if (!sm || !tb) return;
+    if (!rows.length) { sm.innerHTML = '<div class="hint">' + (Zrow === null ? 'Loading zones…' : 'No zone data.') + '</div>'; tb.innerHTML = ''; drawLayer([]); return; }
+    var s = sum(rows), flat = S.avg * s.A, diff = s.T - flat;
+    sm.innerHTML = '<div class="rxs"><div><b>' + fr(s.avg) + '</b><span>AVG ' + P.unit.toUpperCase() + '</span></div><div><b>' + fr(s.lo) + ' – ' + fr(s.hi) + '</b><span>LOW – HIGH</span></div><div><b>' + (flat > 0 ? (diff >= 0 ? '+' : '−') + fmt(Math.abs(diff / flat * 100), 1) + '%' : '–') + '</b><span>VS FLAT ' + fr(S.avg) + '</span></div></div><div class="hint" style="text-align:center;margin-top:-2px;">' + fmt(s.A, 1) + ' ac · total ' + totalText(s.T) + '</div>';
+    tb.innerHTML = rows.slice().sort(function(a, b) { return a.mean - b.mean; }).map(function(r) {
+      return '<div class="rxz"><div class="sw" style="background:' + rcol(r.rate, s.lo, s.hi) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac' + (r.edited ? ' · <span style="color:#ffb84d">edited</span>' : '') + '</div></div>'
+        + '<div class="st"><button data-z="' + r.zone + '" data-d="-1">−</button><input data-zv="' + r.zone + '" type="number" inputmode="decimal" step="any" value="' + r.rate + '"><button data-z="' + r.zone + '" data-d="1">+</button></div></div>';
+    }).join('') + (rows.some(function(r) { return r.edited; }) ? '<div class="rxr"><button id="rxReset">RESET MY EDITS</button></div>' : '');
+    Array.prototype.forEach.call(tb.querySelectorAll('button[data-z]'), function(b) {
+      b.onclick = function() { var z = b.getAttribute('data-z'), d = parseInt(b.getAttribute('data-d'), 10), r = rowsNow().filter(function(x) { return String(x.zone) === z; })[0]; if (!r) return; S.over[z] = Math.max(0, snap(r.rate + d * S.step, S.step)); refresh(); };
+    });
+    Array.prototype.forEach.call(tb.querySelectorAll('input[data-zv]'), function(i) {
+      i.onchange = function() { var v = parseFloat(i.value); var z = i.getAttribute('data-zv'); if (isFinite(v)) S.over[z] = Math.max(0, v); refresh(); };
+    });
+    var rs = $('rxReset'); if (rs) rs.onclick = function() { S.over = {}; refresh(); };
+    drawLayer(rows, s);
+  }
+  function drawLayer(rows, s) {
+    try { if (layer) { leafletMap.removeLayer(layer); layer = null; } } catch (e) {}
+    if (!S.open || !rows || !rows.length || !Zrow || !Zrow.geojson) return;
+    if (!leafletMap.getPane('rxPane')) leafletMap.createPane('rxPane').style.zIndex = 640;
+    var by = {}; rows.forEach(function(r) { by[r.zone] = r; });
+    layer = L.geoJSON(Zrow.geojson, {
+      pane: 'rxPane',
+      style: function(ft) { var r = by[ft.properties.zone]; return { color: '#0b1220', weight: 1, fillColor: r ? rcol(r.rate, s.lo, s.hi) : '#555', fillOpacity: 0.8 }; },
+      onEachFeature: function(ft, l) { var r = by[ft.properties.zone]; if (r) l.bindTooltip(fr(r.rate), { permanent: true, direction: 'center', className: 'rxTip' }); }
+    }).addTo(leafletMap);
+  }
+  function wire() {
+    var q = function(id) { return $(id); }, bind = function(id, key, fn) { var e = q(id); if (e) e.oninput = e.onchange = function() { S[key] = fn(e.value); refresh(); }; };
+    q('rxClose').onclick = closeRx;
+    q('rxMin').onclick = function() { S.min = !S.min; box.className = S.min ? 'min' : ''; this.textContent = S.min ? '▴ OPEN' : '▾ MAP'; };
+    if (q('rxMode')) q('rxMode').onchange = function() { S.mode = this.value; S.sel = {}; switchTo(true); };
+    if (q('rxProd')) q('rxProd').onchange = function() { S.prod = this.value; S.msg = ''; defaults(); switchTo(true); };
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-m]'), function(b) { b.onclick = function() { S.method = b.getAttribute('data-m'); render(); }; });
+    bind('rxLow', 'low', function(v) { return num(v, 0); }); bind('rxHigh', 'high', function(v) { return num(v, 0); }); bind('rxAvg', 'avg', function(v) { return num(v, 0); });
+    bind('rxSpr', 'spread', function(v) { return num(v, 0); }); bind('rxCap', 'cap', function(v) { return num(v, 0); });
+    bind('rxStep', 'step', function(v) { var x = num(v, 1); return x > 0 ? x : 1; });
+    if (q('rxCol')) q('rxCol').onchange = function() { S.col = (this.value || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE'; this.value = S.col; };
+    if (q('rxYear')) q('rxYear').onchange = function() { S.year = parseInt(this.value, 10) || S.year; };
+    q('rxDir').onclick = function() { S.dir = -S.dir; this.textContent = S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼'; refresh(); };
+    Array.prototype.forEach.call(box.querySelectorAll('input[data-f]'), function(c) { c.onchange = function() { S.sel[c.getAttribute('data-f')] = c.checked; var f = fields.filter(function(x) { return x.id === c.getAttribute('data-f'); })[0]; if (c.checked && f) loadZ(f, S.mode); $('rxN').textContent = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length; }; });
+    q('rxAll').onclick = function() { fields.forEach(function(x) { if (inFarm(x) && x.boundary && (zmodes[x.id] || []).indexOf(S.mode) >= 0) { S.sel[x.id] = true; loadZ(x, S.mode); } }); var d = $('rxFl').open; render(); $('rxFl').open = true; };
+    q('rxOne').onclick = function() { var f = curField(); S.sel = {}; if (f) S.sel[f.id] = true; var d = $('rxFl').open; render(); $('rxFl').open = true; };
+    q('rxShare').onclick = function() { doExport(true); };
+    q('rxDl').onclick = function() { doExport(false); };
+    q('rxSave').onclick = savePlan;
+  }
+  function msg(t) { S.msg = t; var m = $('rxMsg'); if (m) m.textContent = t; }
+  function selIds() { var f = curField(), ids = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }); if (!ids.length && f) ids = [f.id]; return ids; }
+  async function switchTo(reloadPlan) {
+    var f = curField(); if (!f) { render(); return; }
+    var my = ++tok; Zrow = null; render();
+    var ms = modesOf(f); if (ms.indexOf(S.mode) < 0) S.mode = ms[0] || '';
+    if (!S.mode) { render(); return; }
+    if (!Object.keys(S.sel).length) S.sel[f.id] = true;
+    var row = await loadZ(f, S.mode); if (my !== tok) return;
+    if (reloadPlan) {
+      try {
+        var r = await supa.from('rx_plans').select('params').eq('field_id', f.id).eq('product', S.prod).eq('mode', S.mode).maybeSingle();
+        if (my !== tok) return;
+        if (r && r.data && r.data.params) { KEYS.forEach(function(k) { if (r.data.params[k] != null) S[k] = r.data.params[k]; }); S.msg = 'Loaded your saved plan for this field.'; }
+        else S.over = {};
+      } catch (e) {}
+    }
+    Zrow = row || false; if (!row) Zrow = { stats: [], geojson: null, k: 0 };
+    render();
+  }
+  async function build() {
+    var P = prod(S.prod), ids = selIds(), cur = curField(), items = [], csv = ['Field,Zone,Zone name,Acres,Rate,Unit,Product,Rate x acres'], used = {}, miss = 0, col = (S.col || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE';
+    var pl = P.label.replace(/[^A-Za-z0-9]+/g, '');
+    for (var i = 0; i < ids.length; i++) {
+      var f = fields.filter(function(x) { return x.id === ids[i]; })[0]; if (!f) continue;
+      var row = await loadZ(f, S.mode); if (!row || !row.geojson || !row.stats || !row.stats.length) { miss++; continue; }
+      var rows = calc(row.stats, cur && f.id === cur.id), by = {}; rows.forEach(function(r) { by[r.zone] = r; });
+      var fn = String(f.name).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'field', base = fn + '_' + pl + '_RX_' + S.year;
+      if (used[base]) { used[base]++; base += '_' + used[base]; } else used[base] = 1;
+      var fc = row.geojson, data = fc.features.map(function(ft) { var r = by[ft.properties.zone]; return [(r ? r.rate : S.avg).toFixed(2), P.label, P.unit, ft.properties.zone, r ? r.name : '', f.name, (r ? r.acres : 0).toFixed(2), S.year]; });
+      items.push({ base: base, fc: fc, cols: [[col, 'N', 12, 2], ['PRODUCT', 'C', 24, 0], ['UNIT', 'C', 14, 0], ['ZONE', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['YEAR', 'N', 4, 0]], rows: data });
+      rows.forEach(function(r) { csv.push([JSON.stringify(f.name), r.zone, JSON.stringify(r.name), r.acres.toFixed(2), r.rate, P.unit, JSON.stringify(P.label), (r.rate * r.acres).toFixed(1)].join(',')); });
+    }
+    if (!items.length) throw new Error('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to export.');
+    var name = items.length === 1 ? items[0].base + '.zip' : 'Rx_' + pl + '_' + S.year + '_' + items.length + 'fields.zip';
+    return { blob: window.zoneRxZip(items, csv.join('\n'), 'RX_summary_' + pl + '_' + S.year + '.csv'), name: name, n: items.length, miss: miss };
+  }
+  async function doExport(share) {
+    try {
+      msg('Building…'); var b = await build(), done = false;
+      if (share && window.File && navigator.canShare) {
+        var file = new File([b.blob], b.name, { type: 'application/zip' });
+        if (navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: b.name }); done = true; msg('Shared ' + b.name); } catch (e) { if (e && e.name === 'AbortError') { msg('Share cancelled.'); return; } } }
+      }
+      if (!done) { var a = document.createElement('a'); a.href = URL.createObjectURL(b.blob); a.download = b.name; document.body.appendChild(a); a.click(); a.remove(); msg('Downloaded ' + b.name + ' (' + b.n + ' field' + (b.n > 1 ? 's' : '') + ')' + (b.miss ? ' · ' + b.miss + ' skipped (no zones)' : '')); }
+      remember();
+    } catch (e) { msg('Could not build: ' + (e && e.message || e)); }
+  }
+  async function savePlan() {
+    try {
+      var ids = selIds(), cur = curField(), n = 0;
+      for (var i = 0; i < ids.length; i++) {
+        var params = {}; KEYS.forEach(function(k) { params[k] = S[k]; }); if (!cur || ids[i] !== cur.id) params.over = {};
+        var row = Zc[ids[i] + '|' + S.mode] ? await Zc[ids[i] + '|' + S.mode] : null;
+        var r = await supa.from('rx_plans').upsert({ user_id: currentUser.id, field_id: ids[i], product: S.prod, mode: S.mode, k: row ? row.k : null, params: params, updated_at: new Date().toISOString() }, { onConflict: 'field_id,product,mode' });
+        if (r.error) throw new Error(r.error.message); n++;
+      }
+      remember(); msg('Saved plan for ' + n + ' field' + (n > 1 ? 's' : '') + '.');
+    } catch (e) { msg('Could not save: ' + (e && e.message || e)); }
+  }
+  function openRx() {
+    css(); if (!box) { box = document.createElement('div'); box.id = 'rxBox'; document.body.appendChild(box); }
+    S.open = true; box.style.display = 'block'; var f = curField(); curId = f ? f.id : null; S.sel = {}; S.msg = '';
+    if (f) { var ms = modesOf(f); if (ms.indexOf(S.mode) < 0) S.mode = ms[0] || ''; if (!S.__init) { defaults(); S.__init = true; } }
+    switchTo(true);
+  }
+  function closeRx() { S.open = false; if (box) box.style.display = 'none'; drawLayer([]); }
+  function add() {
+    if ($('rxBtn')) return true;
+    var q = $('zoneQBtn'), z = $('zbar'); if (!z) return false;
+    var b = document.createElement('button'); b.id = 'rxBtn'; b.innerHTML = '&#9636; RX'; b.title = 'Variable-rate seed and fertilizer prescriptions from your zones';
+    b.style.cssText = q ? q.style.cssText : 'background:#0d1520;border:1px solid #2a5278;color:#7ab8d4;font-family:monospace;font-size:10px;padding:4px 8px;cursor:pointer;letter-spacing:1px;';
+    b.onclick = function() { S.open ? closeRx() : openRx(); };
+    if (q && q.parentNode) q.parentNode.insertBefore(b, q.nextSibling); else z.appendChild(b); return true;
+  }
+  var n0 = 0, ti = setInterval(function() { if ((add() && $('zoneQBtn')) || ++n0 > 40) clearInterval(ti); }, 500);
+  setInterval(function() {
+    if (!S.open) return; var f = curField(), id = f ? f.id : null;
+    if (id !== curId) { curId = id; S.sel = {}; S.msg = ''; switchTo(true); }
+  }, 700);
 })();
 </script>
 <script id="zonesInit">initZones();</script>
