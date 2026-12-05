@@ -1192,7 +1192,7 @@ async function initZones() {
   ];
   var MODEL = { crop: 'Crop zones', soil: 'Soil color', blend: 'Blend' };
   function prod(id) { for (var i = 0; i < PR.length; i++) if (PR[i].id === id) return PR[i]; return PR[0]; }
-  var S = { open: false, prod: 'corn', mode: '', method: 'range', low: 0, high: 0, avg: 0, spread: 20, cap: 15, dir: 1, step: 500, col: 'RATE', over: {}, sel: {}, msg: '',
+  var S = { open: false, labels: false, prod: 'corn', mode: '', method: 'range', low: 0, high: 0, avg: 0, spread: 20, cap: 15, dir: 1, step: 500, col: 'RATE', over: {}, sel: {}, msg: '',
     year: (function() { var d = new Date(); return d.getFullYear() + (d.getMonth() >= 7 ? 1 : 0); })() };
   var KEYS = ['method', 'low', 'high', 'avg', 'spread', 'cap', 'dir', 'step', 'col', 'year', 'over'];
   var Zc = {}, layer = null, curId = null, tok = 0, box = null;
@@ -1279,7 +1279,7 @@ async function initZones() {
       + '#rxBox .rxz .st{display:flex;gap:4px;align-items:center}#rxBox .rxz .st button{width:34px;padding:0;font-size:16px}#rxBox .rxz .st input{width:92px;text-align:center;padding:4px}'
       + '#rxBox .hint{font-size:10px;color:#6f9fc0;margin:2px 0 6px}#rxBox details{margin:6px 0}#rxBox summary{cursor:pointer;color:#7ab8d4;padding:6px 0}'
       + '#rxBox .fl{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px}#rxBox .fl input{width:22px;min-height:22px;height:22px}'
-      + '.rxTip{background:rgba(11,18,32,.88);border:1px solid #2a5278;color:#fff;font:700 11px monospace;padding:1px 5px;box-shadow:none}.rxTip:before{display:none}';
+      + '.rxTip{background:rgba(11,18,32,.88);border:1px solid #2a5278;color:#fff;font:700 11px monospace;padding:1px 5px;box-shadow:none}.rxTip:before{display:none}.rxTipBig{font-weight:400;line-height:1.4;padding:5px 8px}';
     document.head.appendChild(st);
   }
   function optsProd() {
@@ -1305,7 +1305,7 @@ async function initZones() {
     else if (S.method === 'average') h += inp('rxAvg', 'AVERAGE', S.avg, P.unit) + inp('rxSpr', 'SPREAD %', S.spread, 'low→high');
     else h += inp('rxAvg', 'AVERAGE', S.avg, P.unit) + inp('rxCap', 'MAX SWING ±%', S.cap, 'cap');
     h += inp('rxStep', 'ROUND TO', S.step, 'monitor step') + '</div>';
-    h += '<div class="rxr"><button id="rxDir">' + (S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼') + '</button></div>';
+    h += '<div class="rxr"><button id="rxDir">' + (S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼') + '</button><button id="rxLbl" style="flex:0 0 auto">' + (S.labels ? 'LABELS: ON' : 'LABELS: OFF') + '</button></div><div class="hint">Hover a zone on the map (or tap it on a phone) to see its rate.</div>';
     h += '<div id="rxSum"></div><div id="rxTbl"></div>';
     var fl = fields.filter(function(x) { return inFarm(x) && x.boundary && (zmodes[x.id] || []).indexOf(S.mode) >= 0; }).sort(function(a, b) { return String(a.name).toLowerCase() < String(b.name).toLowerCase() ? -1 : 1; });
     var nsel = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length;
@@ -1343,7 +1343,15 @@ async function initZones() {
     layer = L.geoJSON(Zrow.geojson, {
       pane: 'rxPane',
       style: function(ft) { var r = by[ft.properties.zone]; return { color: '#0b1220', weight: 1, fillColor: r ? rcol(r.rate, s.lo, s.hi) : '#555', fillOpacity: 0.8 }; },
-      onEachFeature: function(ft, l) { var r = by[ft.properties.zone]; if (r) l.bindTooltip(fr(r.rate), { permanent: true, direction: 'center', className: 'rxTip' }); }
+      onEachFeature: function(ft, l) {
+        var r = by[ft.properties.zone]; if (!r) return;
+        var tip = '<b>' + esc(r.name) + '</b><br>' + fr(r.rate) + ' ' + prod(S.prod).unit + '<br>' + fmt(r.acres, 1) + ' ac' + (s && s.avg ? ' · ' + (r.rate >= s.avg ? '+' : '−') + fmt(Math.abs((r.rate - s.avg) / s.avg * 100), 1) + '% vs avg' : '');
+        if (S.labels) l.bindTooltip(fr(r.rate), { permanent: true, direction: 'center', className: 'rxTip' });
+        else l.bindTooltip(tip, { sticky: true, direction: 'top', className: 'rxTip rxTipBig' });
+        l.bindPopup(tip);
+        l.on('mouseover', function() { l.setStyle({ weight: 3, color: '#ffffff' }); });
+        l.on('mouseout', function() { l.setStyle({ weight: 1, color: '#0b1220' }); });
+      }
     }).addTo(leafletMap);
   }
   function wire() {
@@ -1358,6 +1366,7 @@ async function initZones() {
     bind('rxStep', 'step', function(v) { var x = num(v, 1); return x > 0 ? x : 1; });
     if (q('rxCol')) q('rxCol').onchange = function() { S.col = (this.value || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE'; this.value = S.col; };
     if (q('rxYear')) q('rxYear').onchange = function() { S.year = parseInt(this.value, 10) || S.year; };
+    q('rxLbl').onclick = function() { S.labels = !S.labels; this.textContent = S.labels ? 'LABELS: ON' : 'LABELS: OFF'; refresh(); };
     q('rxDir').onclick = function() { S.dir = -S.dir; this.textContent = S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼'; refresh(); };
     Array.prototype.forEach.call(box.querySelectorAll('input[data-f]'), function(c) { c.onchange = function() { S.sel[c.getAttribute('data-f')] = c.checked; var f = fields.filter(function(x) { return x.id === c.getAttribute('data-f'); })[0]; if (c.checked && f) loadZ(f, S.mode); $('rxN').textContent = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length; }; });
     q('rxAll').onclick = function() { fields.forEach(function(x) { if (inFarm(x) && x.boundary && (zmodes[x.id] || []).indexOf(S.mode) >= 0) { S.sel[x.id] = true; loadZ(x, S.mode); } }); var d = $('rxFl').open; render(); $('rxFl').open = true; };
