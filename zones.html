@@ -1217,8 +1217,9 @@ async function initZones() {
   function remember() { try { var o = {}; KEYS.forEach(function(k) { if (k !== 'over' && k !== 'year') o[k] = S[k]; }); localStorage.setItem('agricast_rx_' + S.prod, JSON.stringify(o)); } catch (e) {} }
   function sl() { return S.soil || (S.soil = { batch: '', an: '', target: 20, factor: 5, base: 0, min: 0, max: 200, depth: 12, conv: 'auto', avg: 0 }); }
   function sf(Q) { var on = Q.conv === 'on' || (Q.conv !== 'off' && /nitr|no3/i.test(Q.an || '')); return on ? (Q.depth > 0 ? Q.depth : 12) * 0.3 : 1; }
+  function pmTxt(z) { if (!z || z.pm == null) return ''; var f = sf(sl()); return ' ±' + (f === 1 ? fmt(z.pm, 1) : fmt(z.pm * f, 0) + ' lb/ac'); }
   function tv(v) { var f = sf(sl()); return f === 1 ? fmt(v, 1) : fmt(v * f, 0) + ' lb/ac (' + fmt(v, 1) + ' ppm)'; }
-  function soilLine(zm, rows) { if (!zm) return ''; var Q = sl(), f = sf(Q), A = 0, w = 0, lo = 1e18, hi = -1e18, any = false; rows.forEach(function(r) { var z = zm.zones[r.zone], v = z ? z.mean : zm.fieldMean; if (v === null || v === undefined) return; any = true; A += r.acres; w += r.acres * v; if (z) { if (v < lo) lo = v; if (v > hi) hi = v; } }); if (!any || !(A > 0)) return ''; var u = f === 1 ? '' : ' lb/ac', d = f === 1 ? 1 : 0; return '<div class="hint" style="text-align:center;color:#9fd8ef;">SOIL TEST ' + esc(Q.an) + ': avg ' + fmt(w / A * f, d) + u + (lo <= hi ? ' · zones ' + fmt(lo * f, d) + '–' + fmt(hi * f, d) + u : '') + (f === 1 ? '' : ' (avg ' + fmt(w / A, 1) + ' ppm)') + '</div>'; }
+  function soilLine(zm, rows) { if (!zm) return ''; var Q = sl(), f = sf(Q), A = 0, w = 0, lo = 1e18, hi = -1e18, any = false; rows.forEach(function(r) { var z = zm.zones[r.zone], v = z ? z.mean : zm.fieldMean; if (v === null || v === undefined) return; any = true; A += r.acres; w += r.acres * v; if (z && !z.est) { if (v < lo) lo = v; if (v > hi) hi = v; } }); if (!any || !(A > 0)) return ''; var u = f === 1 ? '' : ' lb/ac', d = f === 1 ? 1 : 0; return '<div class="hint" style="text-align:center;color:#9fd8ef;">SOIL TEST ' + esc(Q.an) + ': avg ' + fmt(w / A * f, d) + u + (zm.sd != null ? ' ±' + fmt(zm.sd * f, d) : '') + (lo <= hi ? ' · zones ' + fmt(lo * f, d) + '–' + fmt(hi * f, d) + u : '') + (f === 1 ? '' : ' (avg ' + fmt(w / A, 1) + ' ppm)') + '</div>'; }
   function calc(stats, useOver, ctx) {
     var A = 0, mn = 1e18, mx = -1e18;
     stats.forEach(function(s) { A += s.acres; if (s.mean < mn) mn = s.mean; if (s.mean > mx) mx = s.mean; });
@@ -1426,7 +1427,7 @@ async function initZones() {
     var szm = (S.method === 'soil' && window.soilZoneMeans && curField() && Zrow) ? window.soilZoneMeans(curField().id, Zrow.geojson, sl().batch, sl().an) : null, s = sum(rows), flat = (S.method === 'soil' ? sl().base : S.avg) * s.A, diff = s.T - flat;
     sm.innerHTML = '<div class="rxs"><div><b>' + fr(s.avg) + '</b><span>AVG ' + unit().toUpperCase() + '</span></div><div><b>' + fr(s.lo) + ' – ' + fr(s.hi) + '</b><span>LOW – HIGH</span></div><div><b>' + (flat > 0 ? (diff >= 0 ? '+' : '−') + fmt(Math.abs(diff / flat * 100), 1) + '%' : '–') + '</b><span>VS FLAT ' + fr(S.avg) + '</span></div></div><div class="hint" style="text-align:center;margin-top:-2px;">' + fmt(s.A, 1) + ' ac · total ' + totalText(s.T) + '</div>' + soilLine(szm, rows) + (isF() ? '<div class="hint" style="text-align:center;">' + delivLine(s) + '</div>' : '');
     tb.innerHTML = rows.slice().sort(function(a, b) { return a.mean - b.mean; }).map(function(r) {
-      return '<div class="rxz"><div class="sw" style="background:' + rcol(r.rate, s.lo, s.hi) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac' + (szm ? ' · test ' + (szm.zones[r.zone] ? tv(szm.zones[r.zone].mean) + ' (n=' + szm.zones[r.zone].n + ')' : 'avg ' + tv(szm.fieldMean)) : '') + nutTxt(r.rate) + (r.edited ? ' · <span style="color:#ffb84d">edited</span>' : '') + '</div></div>'
+      return '<div class="rxz"><div class="sw" style="background:' + rcol(r.rate, s.lo, s.hi) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac' + (szm ? ' · test ' + (szm.zones[r.zone] ? tv(szm.zones[r.zone].mean) + (szm.zones[r.zone].est ? ' (nearest sample)' : ' (n=' + szm.zones[r.zone].n + ')') + pmTxt(szm.zones[r.zone]) : 'avg ' + tv(szm.fieldMean)) : '') + nutTxt(r.rate) + (r.edited ? ' · <span style="color:#ffb84d">edited</span>' : '') + '</div></div>'
         + '<div class="st"><button data-z="' + r.zone + '" data-d="-1">−</button><input data-zv="' + r.zone + '" type="number" inputmode="decimal" step="any" value="' + r.rate + '"><button data-z="' + r.zone + '" data-d="1">+</button></div></div>';
     }).join('') + (rows.some(function(r) { return r.edited; }) ? '<div class="rxr"><button id="rxReset">RESET MY EDITS</button></div>' : '');
     Array.prototype.forEach.call(tb.querySelectorAll('button[data-z]'), function(b) {
@@ -1673,8 +1674,17 @@ async function initZones() {
     var arr = (SS.samples[fid] || []).filter(function(s) { return s.batch === batch && s.vals && isFinite(s.vals[an]); }); if (!arr.length) return null;
     var z = {}, tot = 0, lo = 1e18, hi = -1e18;
     arr.forEach(function(s) { var v = +s.vals[an]; tot += v; if (v < lo) lo = v; if (v > hi) hi = v; var k = zoneOf(geo, s.lon, s.lat); if (k === null) return; var o = z[k] = z[k] || { n: 0, sum: 0, min: 1e18, max: -1e18 }; o.n++; o.sum += v; if (v < o.min) o.min = v; if (v > o.max) o.max = v; });
-    Object.keys(z).forEach(function(k) { z[k].mean = z[k].sum / z[k].n; });
-    return { zones: z, fieldMean: tot / arr.length, n: arr.length, lo: lo, hi: hi };
+    Object.keys(z).forEach(function(k) { z[k].mean = z[k].sum / z[k].n; z[k].pm = z[k].n > 1 ? (z[k].max - z[k].min) / 2 : null; });
+    var sd = 0; arr.forEach(function(s) { sd += Math.pow(+s.vals[an] - tot / arr.length, 2); }); sd = Math.sqrt(sd / arr.length);
+    if (geo && geo.features) geo.features.forEach(function(ft) {
+      var k = ft.properties.zone; if (z[k] || !ft.geometry) return;
+      var vs = [], g = ft.geometry, polys = g.type === 'Polygon' ? [g.coordinates] : (g.coordinates || []);
+      polys.forEach(function(p) { p.forEach(function(ring) { var st = Math.max(1, Math.floor(ring.length / 300)); for (var i = 0; i < ring.length; i += st) vs.push(ring[i]); }); });
+      var best = null, bd = 1e18;
+      arr.forEach(function(s) { var kx = Math.cos(s.lat * Math.PI / 180); vs.forEach(function(c) { var d = Math.hypot((c[0] - s.lon) * kx, c[1] - s.lat); if (d < bd) { bd = d; best = s; } }); });
+      if (best) { var bv = +best.vals[an]; z[k] = { n: 0, est: true, sum: bv, min: bv, max: bv, mean: bv, pm: null, dist: bd * 111320 }; }
+    });
+    return { zones: z, fieldMean: tot / arr.length, n: arr.length, lo: lo, hi: hi, sd: sd };
   }
   window.soilEnsure = ensure; window.soilHas = function(fid) { return !!SS.samples[fid]; };
   window.soilInfo = function(fid) { var b = batchesOf(fid), o = {}; b.forEach(function(x) { o[x] = analytesOf(fid, x); }); return { batches: b, an: o }; };
@@ -1741,10 +1751,10 @@ async function initZones() {
     if (!$('sSum')) return; sm = $('sSum'); tb = $('sTbl');
     var m = zoneMeans(f.id, row && row.geojson, SS.batch, SS.an); if (!m) { sm.innerHTML = '<div class="hint">No numeric values for that column.</div>'; tb.innerHTML = ''; drawMap(null, null); return; }
     sm.innerHTML = '<div class="rxs"><div><b>' + fmt(m.n, 0) + '</b><span>SAMPLES</span></div><div><b>' + fmt(m.fieldMean, 2) + '</b><span>FIELD AVERAGE</span></div><div><b>' + fmt(m.lo, 1) + ' – ' + fmt(m.hi, 1) + '</b><span>LOW – HIGH</span></div></div>';
-    var rows = (row && row.stats || []).map(function(s) { var z = m.zones[s.zone]; return { zone: s.zone, name: s.name, acres: s.acres, n: z ? z.n : 0, mean: z ? z.mean : null, min: z ? z.min : null, max: z ? z.max : null }; });
+    var rows = (row && row.stats || []).map(function(s) { var z = m.zones[s.zone]; return { zone: s.zone, name: s.name, acres: s.acres, n: z ? z.n : 0, mean: z ? z.mean : null, min: z ? z.min : null, max: z ? z.max : null, est: z ? !!z.est : false, pm: z ? z.pm : null, dist: z ? z.dist : null }; });
     rows.sort(function(a, b) { return (a.zone || 0) - (b.zone || 0); });
     tb.innerHTML = rows.length ? '<div class="hint" style="margin-top:6px;">ZONE AVERAGES — ' + esc(SS.an) + '</div>' + rows.map(function(r) {
-      return '<div class="rxz"><div class="sw" style="background:' + (r.mean === null ? '#333' : scol(r.mean, m.lo, m.hi)) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac · ' + (r.n ? r.n + ' sample' + (r.n > 1 ? 's' : '') + (r.n > 1 ? ' · ' + fmt(r.min, 1) + '–' + fmt(r.max, 1) : '') : 'no samples in this zone') + '</div></div><div style="color:#fff;font-size:15px;font-weight:700;">' + (r.mean === null ? '–' : fmt(r.mean, 2)) + '</div></div>';
+      return '<div class="rxz"><div class="sw" style="background:' + (r.mean === null ? '#333' : scol(r.mean, m.lo, m.hi)) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac · ' + (r.n ? r.n + ' sample' + (r.n > 1 ? 's' : '') + (r.n > 1 ? ' · ' + fmt(r.min, 1) + '–' + fmt(r.max, 1) + ' · ±' + fmt(r.pm, 1) : '') : (r.est ? 'nearest sample · ' + fmt(r.dist, 0) + ' m away' : 'no samples in this zone')) + '</div></div><div style="color:#fff;font-size:15px;font-weight:700;">' + (r.mean === null ? '–' : fmt(r.mean, 2)) + '</div></div>';
     }).join('') : '';
     drawMap(m, row);
   }
