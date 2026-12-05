@@ -4927,6 +4927,37 @@ window.renderTextForecast = async function(lat, lon, label) {
     var d = await (await fetch(url)).json();
     if (!d.daily) { out.textContent = 'Forecast unavailable right now.'; return; }
     var D = d.daily, H = d.hourly, days = D.time.length;
+    var ens = null;
+    try {
+      var er = await fetch('https://ensemble-api.open-meteo.com/v1/ensemble?latitude=' + lat + '&longitude=' + lon + '&hourly=precipitation&forecast_days=7&timezone=auto&models=gfs_seamless,ecmwf_ifs025,ecmwf_aifs025,gem_global,ukmo_global_ensemble_20km,bom_access_global_ensemble');
+      var ej = await er.json();
+      if (ej && ej.hourly && ej.hourly.time) {
+        var eg = {};
+        Object.keys(ej.hourly).forEach(function(k) { if (k.indexOf('precipitation') !== 0) return; var m = k.replace(/^precipitation(_member\d+)?_?/, ''); (eg[m] = eg[m] || []).push(ej.hourly[k]); });
+        ens = { time: ej.hourly.time, groups: eg };
+      }
+    } catch (e) { ens = null; }
+    // Equal weight per model (so the 51-member ECMWF runs don't drown out the 18-member ones); a member counts only if it covers every hour in the window.
+    function ensStats(pick) {
+      if (!ens) return null;
+      var idx = []; ens.time.forEach(function(tm, k) { if (pick(tm)) idx.push(k); });
+      if (!idx.length) return null;
+      var pairs = [], n = 0, nm = 0;
+      Object.keys(ens.groups).forEach(function(nmk) {
+        var mem = [];
+        ens.groups[nmk].forEach(function(arr) { var s = 0, ok = true; idx.forEach(function(k) { if (arr[k] === null || arr[k] === undefined) ok = false; else s += arr[k]; }); if (ok) mem.push(s / 25.4); });
+        if (mem.length) { nm++; n += mem.length; mem.forEach(function(v) { pairs.push([v, 1 / mem.length]); }); }
+      });
+      if (!pairs.length) return null;
+      var tw = 0; pairs.forEach(function(p) { tw += p[1]; });
+      var pr = function(th) { var s = 0; pairs.forEach(function(p) { if (p[0] >= th) s += p[1]; }); return Math.round(s / tw * 100); };
+      pairs.sort(function(a, b) { return a[0] - b[0]; });
+      var q = function(f) { var c = 0; for (var i = 0; i < pairs.length; i++) { c += pairs[i][1]; if (c >= f * tw - 1e-9) return pairs[i][0]; } return pairs[pairs.length - 1][0]; };
+      return { n: n, nm: nm, p01: pr(0.01), p10: pr(0.10), p25: pr(0.25), p50: pr(0.5), p100: pr(1.0), q10: q(0.1), q50: q(0.5), q90: q(0.9) };
+    }
+    function ensLine(e) { return e.p01 + '% any rain · ' + e.p25 + '% ≥0.25" · ' + e.p50 + '% ≥0.50" · likely ' + e.q10.toFixed(2) + '–' + e.q90.toFixed(2) + '" (median ' + e.q50.toFixed(2) + '")'; }
+    function ensWeek(e) { return 'median ' + e.q50.toFixed(2) + '" · likely ' + e.q10.toFixed(2) + '–' + e.q90.toFixed(2) + '" · ' + e.p50 + '% ≥0.5" · ' + e.p100 + '% ≥1"'; }
+    var ensW = ensStats(function() { return true; });
     var pu = unit === 'in' ? '"' : ' mm';
     var fp = function(mm) { return mm === null || mm === undefined ? '--' : (mm / 25.4).toFixed(2) + '"'; };
     var head = (label || window.tfLabel || (Number(lat).toFixed(3) + ', ' + Number(lon).toFixed(3)));
@@ -4955,7 +4986,7 @@ window.renderTextForecast = async function(lat, lon, label) {
       var hrl = []; idx.forEach(function(k) { var hh = +H.time[k].slice(11, 13); if (hh % 3 === 0) { var pp = H.precipitation_probability ? H.precipitation_probability[k] : null; var wc = H.weather_code ? H.weather_code[k] : null, em = wc === null || wc === undefined ? '' : ((wc <= 1 && (hh < 6 || hh >= 20)) ? '🌙' : icon(wc)); hrl.push((hh % 12 || 12) + (hh < 12 ? 'a' : 'p') + ' ' + em + ' ' + tfN(H.temperature_2m[k], 0) + '°' + (pp >= 20 ? ' (' + pp + '%)' : '') + (H.wind_speed_10m && H.wind_speed_10m[k] !== null ? ' 💨' + tfN(H.wind_speed_10m[k], 0) + (H.wind_direction_10m ? tfDir(H.wind_direction_10m[k]) : '') : '')); } });
       var sg = sdl === null ? '--' : ((sdl * 39.37).toFixed(1) + '"');
       rows.push({
-        hr: hrl.join(' · '), i: i, name: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), code: D.weather_code[i],
+        hr: hrl.join(' · '), ens: ensStats(function(tm) { return tm.slice(0, 10) === day; }), i: i, name: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), code: D.weather_code[i],
         cond: TF_WX[D.weather_code[i]] || ('Weather code ' + D.weather_code[i]), tmax: tmax, tmin: tmin, rain: D.precipitation_sum[i] || 0, pop: D.precipitation_probability_max[i], wet: D.precipitation_hours[i],
         mods: mods, windMax: D.wind_speed_10m_max[i], gust: D.wind_gusts_10m_max[i], dir: tfDir(D.wind_direction_10m_dominant[i]),
         et: D.et0_fao_evapotranspiration[i], gdd: gdd, solar: D.shortwave_radiation_sum[i], uv: D.uv_index_max[i],
@@ -4974,12 +5005,14 @@ window.renderTextForecast = async function(lat, lon, label) {
     tx.push('🕒 ' + new Date().toLocaleString() + '  📍 ' + Number(lat).toFixed(3) + ', ' + Number(lon).toFixed(3));
     tx.push('');
     tx.push('📊 WEEK: 💧 ' + fp(tot.p) + ' rain · ❄️ ' + tfSn(tot.snow / 2.54) + ' snow (model) / ' + tfSn(tot.snowEst) + ' (temp-based) · 🌿 ' + fp(tot.et) + ' ET0 · 🌽 ' + tot.gdd.toFixed(0) + ' GDD');
+    if (ensW) tx.push('🎲 Ensemble week (' + ensW.n + ' members, ' + ensW.nm + ' models): ' + ensWeek(ensW));
     if (allRows && allRows.length) tx.push('🔬 Models: ' + MODELS.map(function(m, mi) { return m.name + ' ' + fp(modelTot[mi]); }).join(' · '));
     if (qpe) tx.push('📡 Observed: ' + qpe);
     rows.forEach(function(r) {
       tx.push('');
       tx.push(icon(r.code) + ' ' + r.name.toUpperCase() + ' — ' + r.cond + '   🌡️ ' + tfN(r.tmax, 0) + '° / ' + tfN(r.tmin, 0) + '°F');
       tx.push('   🕐 ' + r.hr);
+      if (r.ens) tx.push('   🎲 ' + ensLine(r.ens));
       tx.push('   💧 ' + fp(r.rain) + ' · ' + tfN(r.pop, 0) + '% chance · ' + tfN(r.wet, 0) + ' wet hrs' + (r.mods.length ? '   🔬 ' + r.mods.join(' · ') : ''));
       if (r.snow) tx.push('   ❄️ Snow: model ' + tfSn(r.snow.model) + ' (7:1) · temp-based ' + tfSn(r.snow.est) + ' (~' + r.snow.ratio.toFixed(0) + ':1 at ' + r.snow.temp.toFixed(0) + '°F) · ' + r.ground + ' on ground');
       else tx.push('   ❄️ Snow: none · ' + r.ground + ' on ground');
@@ -5005,6 +5038,7 @@ window.renderTextForecast = async function(lat, lon, label) {
       + chip('❄️', 'New snow', '<b style="font-size:17px;color:#bfe6ff;">' + tfSn(tot.snow / 2.54) + '</b> model<br><span style="color:#9fc8e6;">' + tfSn(tot.snowEst) + ' temp-based</span>')
       + chip('🌿', 'ET0 water use', '<b style="font-size:17px;color:#7be0a8;">' + fp(tot.et) + '</b>')
       + chip('🌽', 'Corn GDD', '<b style="font-size:17px;color:#ffc861;">' + tot.gdd.toFixed(0) + '</b>')
+      + (ensW ? chip('🎲', 'Ensemble rain, week · ' + ensW.n + ' members', ensWeek(ensW), true) : '')
       + ((allRows && allRows.length) ? chip('🔬', 'Model rain totals', MODELS.map(function(m, mi) { return '<span style="color:' + m.color + ';">' + m.name + '</span> ' + fp(modelTot[mi]); }).join(' &middot; '), true) : '')
       + (qpe ? chip('📡', 'Observed rainfall', esc(qpe), true) : '')
       + '</div></div>';
@@ -5018,6 +5052,7 @@ window.renderTextForecast = async function(lat, lon, label) {
         + '<div style="height:5px;background:#0a1424;border-radius:3px;margin:6px 0 2px;overflow:hidden;"><div style="height:5px;width:' + pct + '%;background:linear-gradient(90deg,#2aa8ff,#6cc8ff);"></div></div>'
         + '<div style="' + grid + 'margin-top:8px;">'
         + chip('💧', 'Rain', '<b>' + fp(r.rain) + '</b> &middot; ' + tfN(r.pop, 0) + '% chance &middot; ' + tfN(r.wet, 0) + ' wet hrs')
+        + (r.ens ? chip('🎲', 'Ensemble · ' + r.ens.n + ' members', ensLine(r.ens)) : '')
         + (r.snow
           ? chip('❄️', 'Snow', '<b>' + tfSn(r.snow.model) + '</b> model &middot; ' + tfSn(r.snow.est) + ' temp-based<br><span style="color:#9fc8e6;font-size:11px;">~' + r.snow.ratio.toFixed(0) + ':1 at ' + r.snow.temp.toFixed(0) + '°F &middot; ' + esc(r.ground) + ' on ground</span>')
           : chip('❄️', 'Snow', 'None &middot; ' + esc(r.ground) + ' on ground'))
