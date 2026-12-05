@@ -414,10 +414,10 @@ async function initZones() {
     var blrM = K >= 16 ? 14 : K >= 9 ? 22 : K >= 7 ? 30 : 37; // target smoothing footprint in meters, independent of the imagery grid's pixel size
     var blr = Math.max(1, Math.round(blrM / ppx0));
     var lab = zone.slice(), bestv = new Float32Array(size).fill(-1), kz, ind, bb;
-    for (kz = 0; kz < K; kz++) { ind = new Float32Array(size); for (i = 0; i < size; i++) ind[i] = zone[i] === kz ? 1 : 0;
+    for (kz = 0; kz < (K >= 12 ? 0 : K); kz++) { ind = new Float32Array(size); for (i = 0; i < size; i++) ind[i] = zone[i] === kz ? 1 : 0;
       bb = bl(bl(ind, blr), blr); for (i = 0; i < size; i++) if (zone[i] >= 0 && bb[i] > bestv[i]) { bestv[i] = bb[i]; lab[i] = kz; } }
     zone = lab;
-    despeckle(zone, W, H, K, Math.max(12, Math.round(4046.8564 / (ppx0 * ppx0))));
+    despeckle(zone, W, H, K, Math.max(12, Math.round((K >= 16 ? 0.1 : K >= 12 ? 0.2 : K >= 9 ? 0.4 : 1) * 4046.8564 / (ppx0 * ppx0))));
     var zc = new Float64Array(K), zs = new Float64Array(K);
     for (p = 0; p < size; p++) if (zone[p] >= 0) { zc[zone[p]]++; zs[zone[p]] += sm[p]; }
     var tot = 0; for (i = 0; i < K; i++) tot += zc[i];
