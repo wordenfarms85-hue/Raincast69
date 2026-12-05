@@ -4985,8 +4985,9 @@ window.renderTextForecast = async function(lat, lon, label) {
       tot.snowEst += estIn;
       var hrl = []; idx.forEach(function(k) { var hh = +H.time[k].slice(11, 13); if (hh % 3 === 0) { var pp = H.precipitation_probability ? H.precipitation_probability[k] : null; var wc = H.weather_code ? H.weather_code[k] : null, em = wc === null || wc === undefined ? '' : ((wc <= 1 && (hh < 6 || hh >= 20)) ? '🌙' : icon(wc)); hrl.push((hh % 12 || 12) + (hh < 12 ? 'a' : 'p') + ' ' + em + ' ' + tfN(H.temperature_2m[k], 0) + '°' + (pp >= 20 ? ' (' + pp + '%)' : '') + (H.wind_speed_10m && H.wind_speed_10m[k] !== null ? ' 💨' + tfN(H.wind_speed_10m[k], 0) + (H.wind_direction_10m ? tfDir(H.wind_direction_10m[k]) : '') : '')); } });
       var sg = sdl === null ? '--' : ((sdl * 39.37).toFixed(1) + '"');
+      var hrs = []; idx.forEach(function(k) { var hh = +H.time[k].slice(11, 13); if (hh % 3 !== 0) return; var wc = H.weather_code ? H.weather_code[k] : null; hrs.push({ lb: (hh % 12 || 12) + (hh < 12 ? 'a' : 'p'), em: wc === null || wc === undefined ? '' : ((wc <= 1 && (hh < 6 || hh >= 20)) ? '🌙' : icon(wc)), t: tfN(H.temperature_2m[k], 0), pp: H.precipitation_probability ? (H.precipitation_probability[k] || 0) : 0, w: H.wind_speed_10m && H.wind_speed_10m[k] !== null ? Math.round(H.wind_speed_10m[k]) : 0 }); });
       rows.push({
-        hr: hrl.join(' · '), ens: ensStats(function(tm) { return tm.slice(0, 10) === day; }), i: i, name: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), code: D.weather_code[i],
+        hrs: hrs, hr: hrl.join(' · '), ens: ensStats(function(tm) { return tm.slice(0, 10) === day; }), i: i, name: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), code: D.weather_code[i],
         cond: TF_WX[D.weather_code[i]] || ('Weather code ' + D.weather_code[i]), tmax: tmax, tmin: tmin, rain: D.precipitation_sum[i] || 0, pop: D.precipitation_probability_max[i], wet: D.precipitation_hours[i],
         mods: mods, windMax: D.wind_speed_10m_max[i], gust: D.wind_gusts_10m_max[i], dir: tfDir(D.wind_direction_10m_dominant[i]),
         et: D.et0_fao_evapotranspiration[i], gdd: gdd, solar: D.shortwave_radiation_sum[i], uv: D.uv_index_max[i],
@@ -5042,14 +5043,21 @@ window.renderTextForecast = async function(lat, lon, label) {
       + ((allRows && allRows.length) ? chip('🔬', 'Model rain totals', MODELS.map(function(m, mi) { return '<span style="color:' + m.color + ';">' + m.name + '</span> ' + fp(modelTot[mi]); }).join(' &middot; '), true) : '')
       + (qpe ? chip('📡', 'Observed rainfall', esc(qpe), true) : '')
       + '</div></div>';
+    var gmin = Infinity, gmax = -Infinity;
+    rows.forEach(function(r) { if (r.tmin < gmin) gmin = r.tmin; if (r.tmax > gmax) gmax = r.tmax; });
+    var grng = Math.max(1, gmax - gmin);
+    h += '<style>.tfd{background:#0d1a2b;border:1px solid #1b3556;border-radius:12px;margin-bottom:6px;overflow:hidden}.tfd>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:48px 26px minmax(0,1fr) 78px 38px;align-items:center;gap:6px;padding:9px 10px}.tfd>summary::-webkit-details-marker{display:none}.tfd[open]{border-color:#2a5278}.tfd .tfx{padding:2px 10px 10px}</style>';
     rows.forEach(function(r) {
-      var pct = Math.max(0, Math.min(100, Math.round(r.rain / maxRain * 100)));
-      h += '<div style="background:#0d1a2b;border:1px solid #1b3556;' + (r.i === 0 ? 'border-left:4px solid #00c8ff;' : '') + 'border-radius:14px;padding:12px 14px;margin-bottom:10px;">'
-        + '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">'
-        + '<div style="display:flex;align-items:center;gap:12px;"><span style="font-size:36px;line-height:1;">' + icon(r.code) + '</span><div><div style="font-weight:700;font-size:15px;color:#fff;">' + esc(r.name) + (r.i === 0 ? ' <span style="font-size:10px;color:#00c8ff;letter-spacing:1px;">TODAY</span>' : '') + '</div><div style="color:#7ab8d4;font-size:12px;">' + esc(r.cond) + '</div></div></div>'
-        + '<div style="text-align:right;"><span style="font-size:26px;font-weight:700;color:#ffb84d;">' + tfN(r.tmax, 0) + '°</span> <span style="font-size:19px;color:#6cc8ff;">' + tfN(r.tmin, 0) + '°</span></div></div>'
-        + '<div style="font-size:11px;color:#9fc8e6;margin-top:8px;line-height:1.5;">🕐 ' + esc(r.hr) + '</div>'
-        + '<div style="height:5px;background:#0a1424;border-radius:3px;margin:6px 0 2px;overflow:hidden;"><div style="height:5px;width:' + pct + '%;background:linear-gradient(90deg,#2aa8ff,#6cc8ff);"></div></div>'
+      var dt = new Date(D.time[r.i] + 'T12:00:00');
+      var label = r.i === 0 ? 'Today' : dt.toLocaleDateString(undefined, { weekday: 'short' }), sub = dt.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
+      var p = r.ens ? r.ens.p01 : (r.pop || 0), amt = r.ens ? r.ens.q50 : r.rain / 25.4, isSn = r.snow && r.snow.est >= 0.1;
+      var l = (r.tmin - gmin) / grng * 100, w = Math.max(4, (r.tmax - r.tmin) / grng * 100);
+      var wcol = r.windMax >= 25 ? '#ff7a6b' : (r.windMax >= 15 ? '#ffc861' : '#9fc8e6');
+      var tempCell = '<div style="display:flex;align-items:center;gap:5px;"><span style="font-size:12px;color:#6cc8ff;width:26px;text-align:right;">' + tfN(r.tmin, 0) + '°</span><div style="position:relative;flex:1;height:6px;background:#0a1424;border-radius:3px;"><div style="position:absolute;left:' + l + '%;width:' + w + '%;height:6px;border-radius:3px;background:linear-gradient(90deg,#6cc8ff,#ffb84d);"></div></div><span style="font-size:13px;font-weight:700;color:#ffb84d;width:26px;">' + tfN(r.tmax, 0) + '°</span></div>';
+      var rainCell = '<div style="font-size:11px;line-height:1.2;color:#9fc8e6;"><div style="height:6px;background:#0a1424;border-radius:3px;overflow:hidden;"><div style="height:6px;width:' + p + '%;background:' + (isSn ? '#bfe6ff' : '#2aa8ff') + ';"></div></div><div style="margin-top:3px;white-space:nowrap;">' + (isSn ? '❄️' : '💧') + ' ' + p + '%' + (isSn ? ' · ' + tfSn(r.snow.est) : (amt >= 0.01 ? ' · ' + amt.toFixed(2) + '"' : '')) + '</div></div>';
+      var windCell = '<div style="font-size:11px;text-align:right;color:' + wcol + ';line-height:1.2;">💨<b>' + tfN(r.windMax, 0) + '</b><div style="font-size:10px;">' + r.dir + '</div></div>';
+      var strip = '<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:2px;text-align:center;font-size:10px;color:#9fc8e6;margin:2px 0 3px;">' + r.hrs.map(function(x) { return '<div style="background:#0a1424;border-radius:6px;padding:4px 0;"><div>' + x.lb + '</div><div style="font-size:15px;line-height:1.3;">' + x.em + '</div><div style="color:#e6f1fb;font-weight:700;">' + x.t + '°</div><div style="color:' + (x.pp >= 20 ? '#6cc8ff' : '#3b5a78') + ';">' + (x.pp >= 20 ? x.pp + '%' : '·') + '</div><div style="color:' + (x.w >= 25 ? '#ff7a6b' : (x.w >= 15 ? '#ffc861' : '#9fc8e6')) + ';">' + x.w + '</div></div>'; }).join('') + '</div><div style="font-size:10px;color:#6f9fc0;text-align:center;margin-bottom:8px;">temp · rain chance · wind mph</div>';
+      h += '<details class="tfd"' + (r.i === 0 ? ' open' : '') + '><summary><div style="line-height:1.15;"><div style="font-weight:700;font-size:13px;color:#fff;">' + label + '</div><div style="font-size:10px;color:#6f9fc0;">' + sub + '</div></div><span style="font-size:22px;line-height:1;">' + icon(r.code) + '</span>' + tempCell + rainCell + windCell + '</summary><div class="tfx">' + strip
         + '<div style="' + grid + 'margin-top:8px;">'
         + chip('💧', 'Rain', '<b>' + fp(r.rain) + '</b> &middot; ' + tfN(r.pop, 0) + '% chance &middot; ' + tfN(r.wet, 0) + ' wet hrs')
         + (r.ens ? chip('🎲', 'Ensemble · ' + r.ens.n + ' members', ensLine(r.ens)) : '')
@@ -5063,7 +5071,7 @@ window.renderTextForecast = async function(lat, lon, label) {
         + chip('🌱', 'Soil moisture <span style="text-transform:none;">(0-0.4 / 0.4-1.2 / 1.2-3.5 / 3.5-10.6 in)</span>', r.sm.join(' &middot; ') + '%')
         + chip('🪱', 'Soil temp <span style="text-transform:none;">(surface / 2.4 / 7 / 21 in)</span>', r.stp.join(' &middot; ') + '°F')
         + (r.mods.length ? chip('🔬', 'Models say', r.mods.join(' &middot; '), true) : '')
-        + '</div></div>';
+        + '</div></div></details>';
     });
     h += '<div style="font-size:11px;color:#6f9fc0;line-height:1.5;padding:2px 4px 6px;">ℹ️ Soil moisture is the ERA5-Land model estimate, not a probe reading. Snow: the model figure uses a fixed 7:1 snow-to-water ratio; the temperature-based estimate runs about 6:1 near 34°F up to 20:1 in deep cold. Treat snow depth as a range.</div></div>';
     out.innerHTML = h;
