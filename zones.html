@@ -1188,13 +1188,13 @@ async function initZones() {
     { id: 'k', grp: 'Fertilizer', label: 'Potash (K2O)', unit: 'lbs K2O/ac', base: 30, step: 1 },
     { id: 's', grp: 'Fertilizer', label: 'Sulfur (S)', unit: 'lbs S/ac', base: 10, step: 1 },
     { id: 'lime', grp: 'Fertilizer', label: 'Lime', unit: 'tons/ac', base: 1, step: 0.1 },
-    { id: 'fert', grp: 'Fertilizer', label: 'Other fertilizer', unit: 'lbs/ac', base: 100, step: 1 }
+    { id: 'fert', grp: 'Fertilizer', label: 'Custom fertilizer (any analysis)', unit: 'lbs/ac', base: 100, step: 1 }
   ];
   var MODEL = { crop: 'Crop zones', soil: 'Soil color', blend: 'Blend' };
   function prod(id) { for (var i = 0; i < PR.length; i++) if (PR[i].id === id) return PR[i]; return PR[0]; }
-  var S = { open: false, labels: false, prod: 'corn', mode: '', method: 'range', low: 0, high: 0, avg: 0, spread: 20, cap: 15, dir: 1, step: 500, col: 'RATE', over: {}, sel: {}, msg: '',
+  var S = { open: false, labels: false, an: { n: 30, p: 0, k: 0, s: 3, o: '' }, basis: 'product', punit: 'lbs', dens: 10.67, prod: 'corn', mode: '', method: 'range', low: 0, high: 0, avg: 0, spread: 20, cap: 15, dir: 1, step: 500, col: 'RATE', over: {}, sel: {}, msg: '',
     year: (function() { var d = new Date(); return d.getFullYear() + (d.getMonth() >= 7 ? 1 : 0); })() };
-  var KEYS = ['method', 'low', 'high', 'avg', 'spread', 'cap', 'dir', 'step', 'col', 'year', 'over'];
+  var KEYS = ['method', 'low', 'high', 'avg', 'spread', 'cap', 'dir', 'step', 'col', 'year', 'over', 'an', 'basis', 'punit', 'dens'];
   var Zc = {}, layer = null, curId = null, tok = 0, box = null;
   function dec(st) { var s = String(st), i = s.indexOf('.'); return i < 0 ? 0 : s.length - i - 1; }
   function snap(v, st) { return Number((Math.round(v / st) * st).toFixed(dec(st) + 2)); }
@@ -1241,10 +1241,46 @@ async function initZones() {
     rows.forEach(function(r) { A += r.acres; T += r.acres * r.rate; if (r.rate < lo) lo = r.rate; if (r.rate > hi) hi = r.rate; });
     return { A: A, T: T, avg: A > 0 ? T / A : 0, lo: rows.length ? lo : 0, hi: rows.length ? hi : 0 };
   }
+  function isF() { return S.prod === 'fert'; }
+  function pct(b) { return S.an[b] > 0 ? S.an[b] / 100 : 0; }
+  function others() { var out = []; String(S.an.o || '').split(/[,;]+/).forEach(function(t) { var m = t.trim().match(/^([A-Za-z][A-Za-z0-9]*)\s*[:=]?\s*([0-9]*\.?[0-9]+)\s*%?$/); if (m && out.length < 6) out.push({ k: m[1].toUpperCase().slice(0, 6), p: parseFloat(m[2]) }); }); return out; }
+  function dens() { return S.dens > 0 ? S.dens : 10.67; }
+  function toL(v) { if (!isF()) return v; if (S.basis !== 'product') { var p = pct(S.basis); return p > 0 ? v / p : 0; } return S.punit === 'gal' ? v * dens() : (S.punit === 'tons' ? v * 2000 : v); }
+  function fromL(l) { if (!isF()) return l; if (S.basis !== 'product') return l * pct(S.basis); return S.punit === 'gal' ? l / dens() : (S.punit === 'tons' ? l / 2000 : l); }
+  function prodUnit() { return S.punit === 'gal' ? 'gal/ac' : (S.punit === 'tons' ? 'tons/ac' : 'lbs/ac'); }
+  function unit() { var P = prod(S.prod); if (!isF()) return P.unit; if (S.basis === 'product') return prodUnit(); return 'lbs ' + ({ n: 'N', p: 'P2O5', k: 'K2O', s: 'S' })[S.basis] + '/ac'; }
+  function outRate(v) { if (!isF() || S.basis === 'product') return v; var l = toL(v); return S.punit === 'gal' ? l / dens() : (S.punit === 'tons' ? l / 2000 : l); }
+  function outUnit() { return isF() ? prodUnit() : unit(); }
+  function gradeStr() { return [S.an.n, S.an.p, S.an.k, S.an.s].map(function(x) { return String(+x || 0); }).join('-'); }
+  function deliver(lp) { var o = { N: lp * pct('n'), P2O5: lp * pct('p'), K2O: lp * pct('k'), S: lp * pct('s') }; others().forEach(function(x) { o[x.k] = lp * x.p / 100; }); return o; }
+  function stepFor() { if (!isF()) return prod(S.prod).step; if (S.basis !== 'product') return 1; return S.punit === 'gal' ? 0.5 : (S.punit === 'tons' ? 0.05 : 1); }
+  function changeUnits(mut) {
+    var o = { a: toL(S.avg), l: toL(S.low), h: toL(S.high) }, sb = S.basis, su = S.punit;
+    mut();
+    if (S.basis !== 'product' && pct(S.basis) <= 0) { S.basis = sb; S.punit = su; return false; }
+    S.step = stepFor(); S.avg = snap(fromL(o.a), S.step); S.low = snap(fromL(o.l), S.step); S.high = snap(fromL(o.h), S.step); S.over = {}; return true;
+  }
+  function nutTxt(v) { if (!isF()) return ''; var d = deliver(toL(v)), p = []; ['N', 'P2O5', 'K2O', 'S'].forEach(function(k) { if (d[k] >= 0.05) p.push(k + ' ' + fmt(d[k], 0)); }); return p.length ? ' · ' + p.join(' / ') : ''; }
+  function delivLine(s) { var d = deliver(toL(s.T)), ks = Object.keys(d).filter(function(k) { return d[k] > 0.05; }); if (!ks.length) return ''; return 'Delivers lbs/ac: ' + ks.map(function(k) { return k + ' ' + fmt(d[k] / s.A, 1); }).join(' · ') + ' · field totals lbs: ' + ks.map(function(k) { return k + ' ' + fmt(d[k], 0); }).join(' · '); }
+  function fertBlock() {
+    if (!isF()) return '';
+    var a = S.an, h = '<div style="border:1px solid #16304f;border-radius:6px;padding:6px;margin:6px 0;"><div class="hint" style="margin:0 0 4px;">FERTILIZER ANALYSIS — type a grade like 30-0-0-3, or fill the boxes</div>';
+    h += '<div class="rxr"><label class="rxf"><span>GRADE (N-P-K-S)</span><input id="rxGrade" type="text" value="' + gradeStr() + '" autocapitalize="off"><i>28-0-0-5 · 11-52-0-0 · 10-34-0-0</i></label></div>';
+    h += '<div class="rxr">' + inp('rxAn_n', 'N %', a.n, '') + inp('rxAn_p', 'P2O5 %', a.p, '') + inp('rxAn_k', 'K2O %', a.k, '') + inp('rxAn_s', 'S %', a.s, '') + '</div>';
+    h += '<div class="rxr"><label class="rxf" style="flex:2 1 160px"><span>OTHER NUTRIENTS %</span><input id="rxAn_o" type="text" value="' + esc(a.o) + '" autocapitalize="off"><i>Zn 1, B 0.5, Mg 2 — any you like</i></label></div>';
+    h += '<div class="rxr"><label class="rxf"><span>RATES BELOW ARE IN</span><select id="rxBasis">' + [['product', 'Product per acre'], ['n', 'lbs N / ac'], ['p', 'lbs P2O5 / ac'], ['k', 'lbs K2O / ac'], ['s', 'lbs S / ac']].map(function(x) { return '<option value="' + x[0] + '"' + (S.basis === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>'
+      + '<label class="rxf"><span>PRODUCT UNIT (FILE)</span><select id="rxPunit">' + [['lbs', 'lbs / ac (dry)'], ['gal', 'gal / ac (liquid)'], ['tons', 'tons / ac']].map(function(x) { return '<option value="' + x[0] + '"' + (S.punit === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>';
+    if (S.punit === 'gal') h += inp('rxDens', 'DENSITY', S.dens, 'lbs per gal (UAN 28% ≈ 10.67)');
+    h += '</div>';
+    if (S.basis !== 'product' && pct(S.basis) <= 0) h += '<div class="hint" style="color:#ff7a6b;">Set a % above for that nutrient, or switch to Product per acre.</div>';
+    return h + '</div>';
+  }
   function totalText(T) {
-    var P = prod(S.prod);
-    if (P.unit === 'seeds/ac') { var s = fmt(T / 1e6, 2) + ' M seeds'; if (P.bag) s += ' · ' + fmt(T / P.bag, 0) + ' bags'; return s; }
-    if (P.unit === 'tons/ac') return fmt(T, 1) + ' tons';
+    var P = prod(S.prod), u = unit();
+    if (u === 'seeds/ac') { var s = fmt(T / 1e6, 2) + ' M seeds'; if (P.bag) s += ' · ' + fmt(T / P.bag, 0) + ' bags'; return s; }
+    if (u === 'tons/ac') return fmt(T, 1) + ' tons';
+    if (u === 'gal/ac') return fmt(T, 0) + ' gal';
+    if (isF() && S.basis !== 'product') return fmt(T, 0) + ' lbs ' + u.split(' ')[1].replace('/ac', '') + ' · ' + fmt(toL(T), 0) + ' lbs product (' + fmt(toL(T) / 2000, 1) + ' tons)';
     return fmt(T, 0) + ' lbs · ' + fmt(T / 2000, 1) + ' tons';
   }
   function rcol(v, lo, hi) { if (hi - lo < 1e-9) return '#7ab8d4'; var f = (v - lo) / (hi - lo); return 'hsl(' + Math.round(50 + 90 * f) + ',65%,' + Math.round(72 - 40 * f) + '%)'; }
@@ -1298,12 +1334,13 @@ async function initZones() {
     if (!ms.length) { box.innerHTML = h + '<div style="margin:6px 0;"><b style="color:#fff">' + esc(f.name) + '</b></div><div class="hint">No saved zones for this field yet. Build zones first (ZONES or ZONE QUEUE), then come back.</div>'; return; }
     h += '<div style="color:#fff;font-size:14px;margin-bottom:4px;"><b>' + esc(f.name) + '</b> <span style="color:#6f9fc0;font-size:11px;">' + (ac(f) ? fmt(ac(f), 1) + ' ac' : '') + (Zrow ? ' · ' + Zrow.k + ' zones' : '') + '</span></div>';
     h += '<div class="rxr"><select id="rxMode">' + ms.map(function(m) { return '<option value="' + m + '"' + (m === S.mode ? ' selected' : '') + '>' + MODEL[m] + '</option>'; }).join('') + '</select><select id="rxProd">' + optsProd() + '</select></div>';
+    h += fertBlock();
     h += '<div class="rxr">' + ['range', 'average', 'auto'].map(function(m) { return '<button data-m="' + m + '" class="' + (S.method === m ? 'on' : '') + '">' + m.toUpperCase() + '</button>'; }).join('') + '</div>';
     h += '<div class="hint">' + (S.method === 'range' ? 'Set the lowest and highest rate. Zones spread between them by score.' : S.method === 'average' ? 'Hold the average. Spread sets how far the low and high zones swing (low to high, as % of average).' : 'Zones scale by how different they are, capped at a max swing, average held. Wide on fields with big contrast.') + '</div>';
     h += '<div class="rxr">';
-    if (S.method === 'range') h += inp('rxLow', 'LOW', S.low, P.unit) + inp('rxHigh', 'HIGH', S.high, P.unit) + inp('rxAvg', 'BASE (flat)', S.avg, P.unit);
-    else if (S.method === 'average') h += inp('rxAvg', 'AVERAGE', S.avg, P.unit) + inp('rxSpr', 'SPREAD %', S.spread, 'low→high');
-    else h += inp('rxAvg', 'AVERAGE', S.avg, P.unit) + inp('rxCap', 'MAX SWING ±%', S.cap, 'cap');
+    if (S.method === 'range') h += inp('rxLow', 'LOW', S.low, unit()) + inp('rxHigh', 'HIGH', S.high, unit()) + inp('rxAvg', 'BASE (flat)', S.avg, unit());
+    else if (S.method === 'average') h += inp('rxAvg', 'AVERAGE', S.avg, unit()) + inp('rxSpr', 'SPREAD %', S.spread, 'low→high');
+    else h += inp('rxAvg', 'AVERAGE', S.avg, unit()) + inp('rxCap', 'MAX SWING ±%', S.cap, 'cap');
     h += inp('rxStep', 'ROUND TO', S.step, 'monitor step') + '</div>';
     h += '<div class="rxr"><button id="rxDir">' + (S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼') + '</button><button id="rxLbl" style="flex:0 0 auto">' + (S.labels ? 'LABELS: ON' : 'LABELS: OFF') + '</button></div><div class="hint">Hover a zone on the map (or tap it on a phone) to see its rate.</div>';
     h += '<div id="rxSum"></div><div id="rxTbl"></div>';
@@ -1321,9 +1358,9 @@ async function initZones() {
     var P = prod(S.prod), rows = rowsNow(), sm = $('rxSum'), tb = $('rxTbl'); if (!sm || !tb) return;
     if (!rows.length) { sm.innerHTML = '<div class="hint">' + (Zrow === null ? 'Loading zones…' : 'No zone data.') + '</div>'; tb.innerHTML = ''; drawLayer([]); return; }
     var s = sum(rows), flat = S.avg * s.A, diff = s.T - flat;
-    sm.innerHTML = '<div class="rxs"><div><b>' + fr(s.avg) + '</b><span>AVG ' + P.unit.toUpperCase() + '</span></div><div><b>' + fr(s.lo) + ' – ' + fr(s.hi) + '</b><span>LOW – HIGH</span></div><div><b>' + (flat > 0 ? (diff >= 0 ? '+' : '−') + fmt(Math.abs(diff / flat * 100), 1) + '%' : '–') + '</b><span>VS FLAT ' + fr(S.avg) + '</span></div></div><div class="hint" style="text-align:center;margin-top:-2px;">' + fmt(s.A, 1) + ' ac · total ' + totalText(s.T) + '</div>';
+    sm.innerHTML = '<div class="rxs"><div><b>' + fr(s.avg) + '</b><span>AVG ' + unit().toUpperCase() + '</span></div><div><b>' + fr(s.lo) + ' – ' + fr(s.hi) + '</b><span>LOW – HIGH</span></div><div><b>' + (flat > 0 ? (diff >= 0 ? '+' : '−') + fmt(Math.abs(diff / flat * 100), 1) + '%' : '–') + '</b><span>VS FLAT ' + fr(S.avg) + '</span></div></div><div class="hint" style="text-align:center;margin-top:-2px;">' + fmt(s.A, 1) + ' ac · total ' + totalText(s.T) + '</div>' + (isF() ? '<div class="hint" style="text-align:center;">' + delivLine(s) + '</div>' : '');
     tb.innerHTML = rows.slice().sort(function(a, b) { return a.mean - b.mean; }).map(function(r) {
-      return '<div class="rxz"><div class="sw" style="background:' + rcol(r.rate, s.lo, s.hi) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac' + (r.edited ? ' · <span style="color:#ffb84d">edited</span>' : '') + '</div></div>'
+      return '<div class="rxz"><div class="sw" style="background:' + rcol(r.rate, s.lo, s.hi) + '"></div><div><b style="color:#fff">' + esc(r.name) + '</b><div style="font-size:10px;color:#6f9fc0;">' + fmt(r.acres, 1) + ' ac' + nutTxt(r.rate) + (r.edited ? ' · <span style="color:#ffb84d">edited</span>' : '') + '</div></div>'
         + '<div class="st"><button data-z="' + r.zone + '" data-d="-1">−</button><input data-zv="' + r.zone + '" type="number" inputmode="decimal" step="any" value="' + r.rate + '"><button data-z="' + r.zone + '" data-d="1">+</button></div></div>';
     }).join('') + (rows.some(function(r) { return r.edited; }) ? '<div class="rxr"><button id="rxReset">RESET MY EDITS</button></div>' : '');
     Array.prototype.forEach.call(tb.querySelectorAll('button[data-z]'), function(b) {
@@ -1345,7 +1382,7 @@ async function initZones() {
       style: function(ft) { var r = by[ft.properties.zone]; return { color: '#0b1220', weight: 1, fillColor: r ? rcol(r.rate, s.lo, s.hi) : '#555', fillOpacity: 0.8 }; },
       onEachFeature: function(ft, l) {
         var r = by[ft.properties.zone]; if (!r) return;
-        var tip = '<b>' + esc(r.name) + '</b><br>' + fr(r.rate) + ' ' + prod(S.prod).unit + '<br>' + fmt(r.acres, 1) + ' ac' + (s && s.avg ? ' · ' + (r.rate >= s.avg ? '+' : '−') + fmt(Math.abs((r.rate - s.avg) / s.avg * 100), 1) + '% vs avg' : '');
+        var tip = '<b>' + esc(r.name) + '</b><br>' + fr(r.rate) + ' ' + unit() + '<br>' + fmt(r.acres, 1) + ' ac' + (s && s.avg ? ' · ' + (r.rate >= s.avg ? '+' : '−') + fmt(Math.abs((r.rate - s.avg) / s.avg * 100), 1) + '% vs avg' : '');
         if (S.labels) l.bindTooltip(fr(r.rate), { permanent: true, direction: 'center', className: 'rxTip' });
         else l.bindTooltip(tip, { sticky: true, direction: 'top', className: 'rxTip rxTipBig' });
         l.bindPopup(tip);
@@ -1366,6 +1403,12 @@ async function initZones() {
     bind('rxStep', 'step', function(v) { var x = num(v, 1); return x > 0 ? x : 1; });
     if (q('rxCol')) q('rxCol').onchange = function() { S.col = (this.value || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE'; this.value = S.col; };
     if (q('rxYear')) q('rxYear').onchange = function() { S.year = parseInt(this.value, 10) || S.year; };
+    if (q('rxGrade')) q('rxGrade').onchange = function() { var m = this.value.split(/[^0-9.]+/).filter(function(x) { return x !== ''; }).map(parseFloat); if (m.length) { S.an.n = m[0] || 0; S.an.p = m[1] || 0; S.an.k = m[2] || 0; S.an.s = m[3] || 0; } render(); };
+    ['n', 'p', 'k', 's'].forEach(function(k) { var e = q('rxAn_' + k); if (e) e.onchange = function() { S.an[k] = Math.max(0, num(this.value, 0)); render(); }; });
+    if (q('rxAn_o')) q('rxAn_o').onchange = function() { S.an.o = this.value; render(); };
+    if (q('rxBasis')) q('rxBasis').onchange = function() { var v = this.value; if (!changeUnits(function() { S.basis = v; })) S.msg = 'That nutrient is 0% in this analysis.'; render(); };
+    if (q('rxPunit')) q('rxPunit').onchange = function() { var v = this.value; changeUnits(function() { S.punit = v; }); render(); };
+    if (q('rxDens')) q('rxDens').onchange = function() { S.dens = num(this.value, 10.67); render(); };
     q('rxLbl').onclick = function() { S.labels = !S.labels; this.textContent = S.labels ? 'LABELS: ON' : 'LABELS: OFF'; refresh(); };
     q('rxDir').onclick = function() { S.dir = -S.dir; this.textContent = S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼'; refresh(); };
     Array.prototype.forEach.call(box.querySelectorAll('input[data-f]'), function(c) { c.onchange = function() { S.sel[c.getAttribute('data-f')] = c.checked; var f = fields.filter(function(x) { return x.id === c.getAttribute('data-f'); })[0]; if (c.checked && f) loadZ(f, S.mode); $('rxN').textContent = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length; }; });
@@ -1396,17 +1439,17 @@ async function initZones() {
     render();
   }
   async function build() {
-    var P = prod(S.prod), ids = selIds(), cur = curField(), items = [], csv = ['Field,Zone,Zone name,Acres,Rate,Unit,Product,Rate x acres'], used = {}, miss = 0, col = (S.col || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE';
-    var pl = P.label.replace(/[^A-Za-z0-9]+/g, '');
+    var P = prod(S.prod), ids = selIds(), cur = curField(), items = [], csv = ['Field,Zone,Zone name,Acres,Rate,Unit,Product,Rate x acres' + (isF() ? ',N lbs/ac,P2O5 lbs/ac,K2O lbs/ac,S lbs/ac' : '')], used = {}, miss = 0, col = (S.col || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE';
+    var pl = isF() ? 'Fert_' + gradeStr() : P.label.replace(/[^A-Za-z0-9]+/g, ''), pname = isF() ? 'Fert ' + gradeStr() : P.label, nn = ['N', 'P2O5', 'K2O', 'S'].concat(others().map(function(x) { return x.k; }));
     for (var i = 0; i < ids.length; i++) {
       var f = fields.filter(function(x) { return x.id === ids[i]; })[0]; if (!f) continue;
       var row = await loadZ(f, S.mode); if (!row || !row.geojson || !row.stats || !row.stats.length) { miss++; continue; }
       var rows = calc(row.stats, cur && f.id === cur.id), by = {}; rows.forEach(function(r) { by[r.zone] = r; });
       var fn = String(f.name).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'field', base = fn + '_' + pl + '_RX_' + S.year;
       if (used[base]) { used[base]++; base += '_' + used[base]; } else used[base] = 1;
-      var fc = row.geojson, data = fc.features.map(function(ft) { var r = by[ft.properties.zone]; return [(r ? r.rate : S.avg).toFixed(2), P.label, P.unit, ft.properties.zone, r ? r.name : '', f.name, (r ? r.acres : 0).toFixed(2), S.year]; });
-      items.push({ base: base, fc: fc, cols: [[col, 'N', 12, 2], ['PRODUCT', 'C', 24, 0], ['UNIT', 'C', 14, 0], ['ZONE', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['YEAR', 'N', 4, 0]], rows: data });
-      rows.forEach(function(r) { csv.push([JSON.stringify(f.name), r.zone, JSON.stringify(r.name), r.acres.toFixed(2), r.rate, P.unit, JSON.stringify(P.label), (r.rate * r.acres).toFixed(1)].join(',')); });
+      var fc = row.geojson, data = fc.features.map(function(ft) { var r = by[ft.properties.zone]; var rv = r ? r.rate : S.avg, row = [outRate(rv).toFixed(2), pname, outUnit(), ft.properties.zone, r ? r.name : '', f.name, (r ? r.acres : 0).toFixed(2), S.year]; if (isF()) { var dd = deliver(toL(rv)); nn.forEach(function(k) { row.push((dd[k] || 0).toFixed(2)); }); } return row; });
+      items.push({ base: base, fc: fc, cols: [[col, 'N', 12, 2], ['PRODUCT', 'C', 24, 0], ['UNIT', 'C', 14, 0], ['ZONE', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['YEAR', 'N', 4, 0]].concat(isF() ? nn.map(function(k) { return [k + '_LBS', 'N', 12, 2]; }) : []), rows: data });
+      rows.forEach(function(r) { csv.push([JSON.stringify(f.name), r.zone, JSON.stringify(r.name), r.acres.toFixed(2), outRate(r.rate).toFixed(2), outUnit(), JSON.stringify(pname), (outRate(r.rate) * r.acres).toFixed(1)].concat(isF() ? (function() { var d = deliver(toL(r.rate)); return [d.N, d.P2O5, d.K2O, d.S].map(function(x) { return x.toFixed(1); }); })() : []).join(',')); });
     }
     if (!items.length) throw new Error('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to export.');
     var name = items.length === 1 ? items[0].base + '.zip' : 'Rx_' + pl + '_' + S.year + '_' + items.length + 'fields.zip';
