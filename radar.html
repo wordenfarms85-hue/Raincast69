@@ -141,6 +141,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   <button class="layer-btn" onclick="setLayer('lightning', this)">&#9889; LIGHTNING</button>
   <button class="layer-btn" onclick="setLayer('clouds', this)">&#9729; CLOUDS</button>
   <button class="layer-btn" onclick="setLayer('satellite', this)">&#127759; SATELLITE</button>
+  <button class="layer-btn" id="gpsBtn" onclick="goGps()">&#128205; GPS</button>
+  <span id="gpsMsg" style="font-family:monospace;font-size:10px;color:#4a7a9b;"></span>
 </div>
 
 <!-- RADAR -->
@@ -156,6 +158,20 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
 <script>
 var currentLayer = 'radar';
+var gpsPos = null;
+function goGps() {
+  var msg = document.getElementById('gpsMsg');
+  if (!navigator.geolocation) { msg.textContent = 'This browser does not support GPS.'; return; }
+  msg.textContent = 'Finding you…';
+  navigator.geolocation.getCurrentPosition(function(p) {
+    gpsPos = { lat: p.coords.latitude, lon: p.coords.longitude };
+    msg.textContent = 'Centered on you (±' + Math.round(p.coords.accuracy) + ' m)';
+    var cur = document.querySelector('.layer-btn.active:not(#gpsBtn)');
+    setLayer(currentLayer, cur);
+  }, function(e) {
+    msg.textContent = e && e.code === 1 ? 'Location blocked. Allow it in your browser settings.' : 'Could not get your location.';
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+}
 var layerMap = {
   radar:     { overlay:'radar',     product:'radar' },
   wind:      { overlay:'wind',      product:'ecmwf' },
@@ -173,7 +189,8 @@ function setLayer(layer, btn) {
   var p = layerMap[layer] || { overlay:'radar', product:'radar' };
   var frame = document.getElementById('windyFrame');
   document.getElementById('loadingOverlay').classList.remove('hidden');
-  frame.src = 'https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=inch&metricTemp=%C2%B0F&metricWind=mph&zoom=5&overlay=' + p.overlay + '&product=' + p.product + '&level=surface&lat=39.5&lon=-98.5&detailLat=39.5&detailLon=-98.5&marker=false&pressure=true&message=true';
+  var lat = gpsPos ? gpsPos.lat.toFixed(4) : '39.5', lon = gpsPos ? gpsPos.lon.toFixed(4) : '-98.5', zm = gpsPos ? 8 : 5;
+  frame.src = 'https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=inch&metricTemp=%C2%B0F&metricWind=mph&zoom=' + zm + '&overlay=' + p.overlay + '&product=' + p.product + '&level=surface&lat=' + lat + '&lon=' + lon + '&detailLat=' + lat + '&detailLon=' + lon + '&marker=' + (gpsPos ? 'true' : 'false') + '&pressure=true&message=true';
   frame.onload = function(){ document.getElementById('loadingOverlay').classList.add('hidden'); };
 }
 </script>
