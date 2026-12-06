@@ -172,6 +172,7 @@ function goGps() {
     msg.textContent = e && e.code === 1 ? 'Location blocked. Allow it in your browser settings.' : 'Could not get your location.';
   }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
 }
+window.addEventListener('load', function() { setTimeout(goGps, 400); });
 var layerMap = {
   radar:     { overlay:'radar',     product:'radar' },
   wind:      { overlay:'wind',      product:'ecmwf' },
