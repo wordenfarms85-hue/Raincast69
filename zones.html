@@ -766,7 +766,7 @@ async function initZones() {
     fl.forEach(function(f) { info[f.id] = info[f.id] || { modes: [] }; });
     allSel = {}; fl.forEach(function(f) { allSel[f.id] = { on: info[f.id].modes.length < 3, mode: 'crop' }; });
     allCtx = { withZ: fl, info: info, total: fl.length };
-    if (!qK) qK = K;
+    if (!qK) qK = 20;
     qPanel();
   }
   function qPanel() {
