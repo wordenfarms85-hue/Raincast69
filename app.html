@@ -866,7 +866,7 @@ window.toggleSeasonPanels = function(force, auto) {
 <div class="empty" id="empty">&#127807; SELECT A CROP, SET PLANTING DATE, AND ENTER YOUR FIELD LOCATION</div>
 
 <div class="footer">
-  SOURCE: OPEN-METEO.COM &middot; MODELS: GFS / ECMWF-IFS / HRRR / GEM &middot; 14-DAY FORECAST<br>
+  SOURCE: OPEN-METEO.COM &middot; MODELS: AI GFS / ECMWF-IFS / HRRR / GEM &middot; 14-DAY FORECAST<br>
   SATELLITE MAP: &copy; ESRI / NASA / USGS &middot; ET: FAO PENMAN-MONTEITH &middot; GROWTH STAGES: UNIVERSITY EXTENSION DATA
 </div>
 
@@ -1702,7 +1702,7 @@ function loadStationConfig() {
 
 // ─── MODELS ──────────────────────────────────────────────────────────────────
 var MODELS = [
-  { key:"gfs",   name:"GFS",     api:"gfs_seamless",  color:"#38bdf8" },
+  { key:"gfs",   name:"AI GFS",  api:"ncep_aigfs025", color:"#38bdf8" },
   { key:"ecmwf", name:"ECMWF",   api:"ecmwf_ifs025",  color:"#4ade80" },
   { key:"hrrr",  name:"HRRR",    api:"best_match",     color:"#fb923c" },
   { key:"gem",   name:"GEM",     api:"gem_seamless",   color:"#c084fc" }
