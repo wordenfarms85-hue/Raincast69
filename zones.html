@@ -761,10 +761,10 @@ async function initZones() {
     try {
       var r = await supa.from('field_zones').select('field_id,mode').in('field_id', fl.map(function(x) { return x.id; }));
       if (r.error) throw new Error(r.error.message);
-      (r.data || []).forEach(function(x) { var o = info[x.field_id] = info[x.field_id] || { modes: [] }; if (o.modes.indexOf(x.mode) < 0) o.modes.push(x.mode); });
+      (r.data || []).forEach(function(x) { var o = info[x.field_id] = info[x.field_id] || { modes: [] }; if (o.modes.indexOf(x.mode) < 0) o.modes.push(x.mode); o.ks = o.ks || {}; if (!(x.mode in o.ks)) o.ks[x.mode] = x.k; });
     } catch (e) { say('ZONES: could not check saved zones (' + (e && e.message ? e.message : e) + ').'); return; }
     fl.forEach(function(f) { info[f.id] = info[f.id] || { modes: [] }; });
-    allSel = {}; fl.forEach(function(f) { allSel[f.id] = { on: info[f.id].modes.length < 3, mode: 'crop' }; });
+    allSel = {}; fl.forEach(function(f) { allSel[f.id] = { on: !(info[f.id].modes.length >= 3 && ['crop', 'soil', 'blend'].every(function(m) { return info[f.id].ks && info[f.id].ks[m] === 20; })), mode: 'crop' }; });
     allCtx = { withZ: fl, info: info, total: fl.length };
     if (!qK) qK = 20;
     qPanel();
@@ -805,7 +805,7 @@ async function initZones() {
     for (var n = 0; n < sel.length && !qStop; n++) {
       var f = sel[n], res = { name: f.name, saved: [], skipped: [], failed: [] }, idx = fields.indexOf(f);
       results.push(res);
-      var todo = ['crop', 'soil', 'blend'].filter(function(m) { if (skip && info[f.id].modes.indexOf(m) >= 0) { res.skipped.push(MN[m]); return false; } return true; });
+      var todo = ['crop', 'soil', 'blend'].filter(function(m) { if (skip && info[f.id].modes.indexOf(m) >= 0 && (!info[f.id].ks || info[f.id].ks[m] === K)) { res.skipped.push(MN[m]); return false; } return true; });
       if (!todo.length) continue;
       try {
         activeField = idx; try { renderTags(); } catch (e) {}
@@ -850,7 +850,7 @@ async function initZones() {
     var ab = document.getElementById('zoneAllBtn'); if (ab) { ab.style.color = '#00ffa3'; ab.style.borderColor = '#00ffa3'; }
     say('ZONES: checking saved zones for ' + fl.length + ' fields...');
     try {
-      var r = await supa.from('field_zones').select('field_id,mode,created_at').in('field_id', fl.map(function(x) { return x.id; })).order('created_at', { ascending: false });
+      var r = await supa.from('field_zones').select('field_id,mode,k,created_at').in('field_id', fl.map(function(x) { return x.id; })).order('created_at', { ascending: false });
       if (r.error) throw new Error(r.error.message);
       var info = {}; (r.data || []).forEach(function(x) { var o = info[x.field_id] = info[x.field_id] || { modes: [], latest: x.mode }; if (o.modes.indexOf(x.mode) < 0) o.modes.push(x.mode); });
       var withZ = fl.filter(function(f) { return info[f.id]; });
