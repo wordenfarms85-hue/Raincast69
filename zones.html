@@ -671,7 +671,8 @@ async function initZones() {
     if (!sel.length) { if (go) { go.textContent = 'PICK A FIELD'; setTimeout(function() { var g2 = document.getElementById('zaGo'); if (g2) g2.textContent = 'SHOW'; }, 1500); } return; }
     allSelSave(); if (go) go.textContent = 'LOADING...';
     try {
-      var r = await supa.from('field_zones').select('field_id,mode,k,stats,geojson,created_at').in('field_id', sel.map(function(x) { return x.id; })).in('mode', (function() { var wantModes = []; sel.forEach(function(f) { var m = allSel[f.id].mode; if (wantModes.indexOf(m) < 0) wantModes.push(m); }); return wantModes; })()).order('created_at', { ascending: false });
+      var r = { data: [], error: null }, jobs = sel.slice(), workers = [0, 1, 2].map(async function() { while (jobs.length) { var f0 = jobs.shift(), q0 = await supa.from('field_zones').select('field_id,mode,k,stats,geojson,created_at').eq('field_id', f0.id).eq('mode', allSel[f0.id].mode).order('created_at', { ascending: false }).limit(1); if (q0.error) { r.error = q0.error; return; } (q0.data || []).forEach(function(x) { r.data.push(x); }); } });
+      await Promise.all(workers);
       if (r.error) throw new Error(r.error.message);
       var pick = {}; (r.data || []).forEach(function(rec) { var s = allSel[rec.field_id]; if (s && rec.mode === s.mode && !pick[rec.field_id] && rec.geojson) pick[rec.field_id] = rec; });
       var rel = allScale === 'R', ab = allScale === 'A', lims = {}, alims = {}, RN = 11, noAbs = [];
