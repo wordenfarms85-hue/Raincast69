@@ -1199,7 +1199,7 @@ async function initZones() {
   ];
   var MODEL = { crop: 'Crop zones', soil: 'Soil color', blend: 'Blend' };
   function prod(id) { for (var i = 0; i < PR.length; i++) if (PR[i].id === id) return PR[i]; return PR[0]; }
-  var S = { open: false, labels: false, an: { n: 30, p: 0, k: 0, s: 3, o: '' }, basis: 'product', punit: 'lbs', dens: 10.67, prod: 'corn', mode: '', method: 'range', low: 0, high: 0, avg: 0, spread: 20, cap: 15, dir: 1, step: 500, col: 'RATE', over: {}, sel: {}, msg: '',
+  var S = { open: false, labels: false, an: { n: 30, p: 0, k: 0, s: 3, o: '' }, basis: 'product', punit: 'lbs', dens: 10.67, prod: 'corn', mode: '', method: 'range', low: 0, high: 0, avg: 0, spread: 20, cap: 15, dir: 1, step: 500, col: 'RATE', over: {}, sel: {}, fmode: 'sep', msg: '',
     year: (function() { var d = new Date(); return d.getFullYear() + (d.getMonth() >= 7 ? 1 : 0); })() };
   var KEYS = ['soil', 'method', 'low', 'high', 'avg', 'spread', 'cap', 'dir', 'step', 'col', 'year', 'over', 'an', 'basis', 'punit', 'dens'];
   var Zc = {}, layer = null, curId = null, tok = 0, box = null;
@@ -1426,6 +1426,8 @@ async function initZones() {
     var nsel = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length;
     h += '<details id="rxFl"><summary>FIELDS TO EXPORT (<span id="rxN">' + nsel + '</span>) — tap to pick several</summary><div class="rxr"><button id="rxAll">ALL ' + fl.length + '</button><button id="rxOne">JUST THIS FIELD</button></div>'
       + fl.map(function(x) { return '<label class="fl"><input type="checkbox" data-f="' + x.id + '"' + (S.sel[x.id] ? ' checked' : '') + '><span>' + esc(x.name) + '</span><span style="margin-left:auto;color:#6f9fc0;">' + (ac(x) ? fmt(ac(x), 0) + ' ac' : '') + '</span></label>'; }).join('') + '</details>';
+    h += '<div id="rxBulk"></div>';
+    if (nsel > 1) h += '<div class="rxr"><button id="rxFSep" class="' + (S.fmode === 'one' ? '' : 'on') + '">SEPARATE FILES</button><button id="rxFOne" class="' + (S.fmode === 'one' ? 'on' : '') + '">ONE COMBINED FILE</button></div><div class="hint">' + (S.fmode === 'one' ? 'One shapefile with every selected field\'s zones. The FIELD column tells them apart.' : 'One shapefile per field, all in a single zip.') + '</div>';
     h += '<details><summary>FILE OPTIONS</summary><div class="rxr">' + '<label class="rxf"><span>RATE COLUMN NAME</span><input id="rxCol" type="text" value="' + esc(S.col) + '" maxlength="10" autocapitalize="off"><i>RATE works for most monitors; rename if yours asks</i></label>'
       + '<label class="rxf"><span>YEAR</span><input id="rxYear" type="number" inputmode="numeric" value="' + S.year + '"></label></div></details>';
     h += '<div class="rxr"><button id="rxShare" class="go">SHARE FILE</button><button id="rxDl">DOWNLOAD</button><button id="rxSave">SAVE PLAN</button></div><div id="rxMsg" class="hint">' + esc(S.msg) + '</div>';
@@ -1433,6 +1435,7 @@ async function initZones() {
     wire(); refresh();
   }
   function refresh() {
+    try { bulkTbl(); } catch (e) {}
     var P = prod(S.prod), rows = rowsNow(), sm = $('rxSum'), tb = $('rxTbl'); if (!sm || !tb) return;
     if (!rows.length) { sm.innerHTML = '<div class="hint">' + (Zrow === null ? 'Loading zones…' : 'No zone data.') + '</div>'; tb.innerHTML = ''; drawLayer([]); return; }
     var szm = (S.method === 'soil' && window.soilZoneMeans && curField() && Zrow) ? window.soilZoneMeans(curField().id, Zrow.geojson, sl().batch, sl().an) : null, s = sum(rows), flat = (S.method === 'soil' ? sl().base : S.avg) * s.A, diff = s.T - flat;
@@ -1508,12 +1511,35 @@ async function initZones() {
     q('rxLbl').onclick = function() { S.labels = !S.labels; this.textContent = S.labels ? 'LABELS: ON' : 'LABELS: OFF'; refresh(); };
     q('rxLn').onclick = function() { S.lines = S.lines === false; this.textContent = S.lines === false ? 'LINES: OFF' : 'LINES: ON'; refresh(); };
     q('rxDir').onclick = function() { S.dir = -S.dir; this.textContent = S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼'; refresh(); };
-    Array.prototype.forEach.call(box.querySelectorAll('input[data-f]'), function(c) { c.onchange = function() { S.sel[c.getAttribute('data-f')] = c.checked; var f = fields.filter(function(x) { return x.id === c.getAttribute('data-f'); })[0]; if (c.checked && f) loadZ(f, S.mode); $('rxN').textContent = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length; }; });
+    Array.prototype.forEach.call(box.querySelectorAll('input[data-f]'), function(c) { c.onchange = function() { S.sel[c.getAttribute('data-f')] = c.checked; var f = fields.filter(function(x) { return x.id === c.getAttribute('data-f'); })[0]; if (c.checked && f) loadZ(f, S.mode); bulkTbl(); $('rxN').textContent = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length; }; });
     q('rxAll').onclick = function() { fields.forEach(function(x) { if (inFarm(x) && x.boundary && (zmodes[x.id] || []).indexOf(S.mode) >= 0) { S.sel[x.id] = true; loadZ(x, S.mode); } }); var d = $('rxFl').open; render(); $('rxFl').open = true; };
     q('rxOne').onclick = function() { var f = curField(); S.sel = {}; if (f) S.sel[f.id] = true; var d = $('rxFl').open; render(); $('rxFl').open = true; };
     q('rxShare').onclick = function() { doExport(true); };
     q('rxDl').onclick = function() { doExport(false); };
     q('rxSave').onclick = savePlan;
+    [['rxFSep', 'sep'], ['rxFOne', 'one']].forEach(function(p) { var e = q(p[0]); if (e) e.onclick = function() { S.fmode = p[1]; render(); var d = $('rxFl'); if (d) d.open = true; }; });
+  }
+  var btok = 0;
+  async function bulkTbl() {
+    var el = $('rxBulk'); if (!el) return;
+    var ids = Object.keys(S.sel).filter(function(k) { return S.sel[k]; });
+    if (ids.length < 2) { el.innerHTML = ''; return; }
+    var my = ++btok; if (!el.innerHTML) el.innerHTML = '<div class="hint">Loading ' + ids.length + ' fields…</div>';
+    var cur = curField(), out = [], gA = 0, gT = 0, miss = [];
+    for (var i = 0; i < ids.length; i++) {
+      var f = fields.filter(function(x) { return x.id === ids[i]; })[0]; if (!f) continue;
+      var row = await loadZ(f, S.mode); if (my !== btok) return;
+      if (!row || !row.geojson || !row.stats || !row.stats.length) { miss.push(f.name); continue; }
+      var rows = calc(row.stats, !!(cur && f.id === cur.id), { fid: f.id, geo: row.geojson }), s = sum(rows);
+      gA += s.A; gT += s.T; out.push({ n: f.name, s: s });
+    }
+    if (my !== btok) return; el = $('rxBulk'); if (!el) return;
+    var h = '<div class="rxs"><div><b>' + out.length + '</b><span>FIELDS</span></div><div><b>' + fmt(gA, 0) + '</b><span>ACRES</span></div><div><b>' + fr(gA > 0 ? gT / gA : 0) + '</b><span>AVG ' + unit().toUpperCase() + '</span></div></div>';
+    h += '<div class="hint" style="text-align:center;margin-top:-2px;">All selected: total ' + totalText(gT) + '</div>';
+    h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:11px;"><tr style="color:#6f9fc0;text-align:left"><th>FIELD</th><th>AC</th><th>AVG</th><th>LOW–HIGH</th><th>TOTAL</th></tr>'
+      + out.map(function(o) { return '<tr style="border-top:1px solid #16304f"><td style="padding:3px 4px 3px 0;color:#fff">' + esc(o.n) + '</td><td>' + fmt(o.s.A, 0) + '</td><td>' + fr(o.s.avg) + '</td><td>' + fr(o.s.lo) + '–' + fr(o.s.hi) + '</td><td>' + totalText(o.s.T) + '</td></tr>'; }).join('') + '</table></div>';
+    if (miss.length) h += '<div class="hint">No saved ' + (MODEL[S.mode] || S.mode) + ' zones, skipped: ' + esc(miss.join(', ')) + '</div>';
+    el.innerHTML = h;
   }
   function msg(t) { S.msg = t; var m = $('rxMsg'); if (m) m.textContent = t; }
   function selIds() { var f = curField(), ids = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }); if (!ids.length && f) ids = [f.id]; return ids; }
@@ -1548,9 +1574,15 @@ async function initZones() {
       items.push({ base: base, fc: fc, cols: [[col, 'N', 12, 2], ['PRODUCT', 'C', 24, 0], ['UNIT', 'C', 14, 0], ['ZONE', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['YEAR', 'N', 4, 0]].concat(isF() ? nn.map(function(k) { return [k + '_LBS', 'N', 12, 2]; }) : []), rows: data });
       rows.forEach(function(r) { csv.push([JSON.stringify(f.name), r.zone, JSON.stringify(r.name), r.acres.toFixed(2), outRate(r.rate).toFixed(2), outUnit(), JSON.stringify(pname), (outRate(r.rate) * r.acres).toFixed(1)].concat(isF() ? (function() { var d = deliver(toL(r.rate)); return nn.map(function(k) { return (d[k] || 0).toFixed(2); }); })() : []).join(',')); });
     }
+    var nf = items.length;
+    if (S.fmode === 'one' && items.length > 1) {
+      var allF = [], allR = [];
+      items.forEach(function(it) { it.fc.features.forEach(function(ft) { allF.push(ft); }); it.rows.forEach(function(r) { allR.push(r); }); });
+      items = [{ base: 'Rx_' + pl + '_' + S.year + '_' + items.length + 'fields', fc: { type: 'FeatureCollection', features: allF }, cols: items[0].cols, rows: allR }];
+    }
     if (!items.length) throw new Error('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to export.');
     var name = items.length === 1 ? items[0].base + '.zip' : 'Rx_' + pl + '_' + S.year + '_' + items.length + 'fields.zip';
-    return { blob: window.zoneRxZip(items, '', ''), name: name, n: items.length, miss: miss };
+    return { blob: window.zoneRxZip(items, '', ''), name: name, n: nf, miss: miss };
   }
   async function doExport(share) {
     try {
