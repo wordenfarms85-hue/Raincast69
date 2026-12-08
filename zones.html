@@ -1427,6 +1427,7 @@ async function initZones() {
   function render() {
     if (!box) return;
     var f = curField(), P = prod(S.prod), h = '';
+    if (isF() && (S.method === 'soil' || S.method === 'formula') && S.basis === 'product' && pct('n') > 0) { changeUnits(function() { S.basis = 'n'; }); S.msg = 'Rates switched to lbs N / ac. Soil test and formula results are pounds of nutrient, not product.'; }
     h += '<div class="rxh"><b>▤ RX PLAN</b><span><button id="rxMin">' + (S.min ? '▴ OPEN' : '▾ MAP') + '</button> <button id="rxClose">✕</button></span></div>';
     if (!f) { box.innerHTML = h + '<div class="hint">Tap a field first.</div>'; return; }
     var ms = modesOf(f);
