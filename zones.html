@@ -1228,7 +1228,7 @@ async function initZones() {
   function fxInputs() {
     var X = fx(), f = fxCompile(X.expr), ok = !!f && isFinite(fxRun(f, { soil: 0, yg: X.yg, nb: X.nb, cr: X.cr, score: 0.5, mean: 0, acres: 1, avg: S.avg, base: 0, target: 0, factor: 0, low: S.low, high: S.high, zone: 1 }));
     return '<label class="rxf" style="flex:1 1 100%"><span>FORMULA (rate per zone)</span><input id="rxFx" type="text" value="' + esc(X.expr) + '" autocapitalize="off" autocomplete="off" spellcheck="false"><i>' + (ok ? 'Variables: soil, yg, nb, cr, score (0 to 1), mean, acres, avg, base, target, factor, low, high. Functions: min, max, abs, round, sqrt, pow.' : '<span style="color:#ffd27a">Formula not understood. Check spelling and parentheses.</span>') + '</i></label>'
-      + inp('rxYg', 'YIELD GOAL (yg)', X.yg, 'bu/ac') + inp('rxNb', 'LBS PER BU (nb)', X.nb, 'lbs per bu') + inp('rxCr', 'CREDITS (cr)', X.cr, 'lbs/ac') + soilInputs();
+      + inp('rxYg', 'YIELD GOAL (yg)', X.yg, 'bu/ac') + inp('rxNb', 'LBS PER BU (nb)', X.nb, 'lbs per bu') + inp('rxCr', 'CREDITS (cr)', X.cr, 'lbs/ac') + '<button id="rxFSoil" style="flex:1 1 100%">' + (X.nosoil ? 'SOIL TEST: OFF (soil = 0)' : 'SOIL TEST: ON') + '</button>' + (X.nosoil ? inp('rxSBase', 'BASE RATE', sl().base, unit()) + inp('rxSMin', 'MIN', sl().min, unit()) + inp('rxSMax', 'MAX', sl().max, unit()) : soilInputs());
   }
   function sl() { return S.soil || (S.soil = { batch: '', an: '', target: 20, factor: 5, base: 0, min: 0, max: 200, depth: 12, conv: 'auto', avg: 0 }); }
   function sf(Q) { var on = Q.conv === 'on' || (Q.conv !== 'off' && /nitr|no3/i.test(Q.an || '')); return on ? (Q.depth > 0 ? Q.depth : 12) * 0.3 : 1; }
@@ -1255,7 +1255,7 @@ async function initZones() {
     if (S.method === 'range') raw = t.map(function(v) { return S.low + v * (S.high - S.low); });
     else if (S.method === 'average') raw = t.map(function(v) { return S.avg * (1 + S.spread / 100 * (v - tb)); });
     else if (S.method === 'formula') {
-      var Q2 = sl(), zm2 = ctx && window.soilZoneMeans && Q2.batch ? window.soilZoneMeans(ctx.fid, ctx.geo, Q2.batch, Q2.an) : null, cf2 = sf(Q2), X2 = fx(), fn2 = fxCompile(X2.expr);
+      var Q2 = sl(), zm2 = ctx && window.soilZoneMeans && Q2.batch && !fx().nosoil ? window.soilZoneMeans(ctx.fid, ctx.geo, Q2.batch, Q2.an) : null, cf2 = sf(Q2), X2 = fx(), fn2 = fxCompile(X2.expr);
       raw = stats.map(function(s, i) {
         var z = zm2 && zm2.zones[s.zone], v = z ? z.mean : (zm2 ? zm2.fieldMean : null), soil = (v === null || v === undefined) ? 0 : v * cf2;
         var r = fn2 ? fxRun(fn2, { soil: soil, yg: X2.yg, nb: X2.nb, cr: X2.cr, score: t[i], mean: s.mean, acres: s.acres, avg: S.avg, base: Q2.base, target: Q2.target, factor: Q2.factor, low: S.low, high: S.high, zone: s.zone }) : NaN;
@@ -1541,6 +1541,7 @@ async function initZones() {
     q('rxDl').onclick = function() { doExport(false); };
     q('rxSave').onclick = savePlan;
     [['rxYg', 'yg'], ['rxNb', 'nb'], ['rxCr', 'cr']].forEach(function(p) { var e = q(p[0]); if (e) e.oninput = e.onchange = function() { var v = parseFloat(this.value); fx()[p[1]] = isFinite(v) ? v : 0; refresh(); }; });
+    if (q('rxFSoil')) q('rxFSoil').onclick = function() { fx().nosoil = !fx().nosoil; render(); };
     if (q('rxFx')) q('rxFx').onchange = function() { fx().expr = this.value; render(); };
     [['rxFSep', 'sep'], ['rxFOne', 'one']].forEach(function(p) { var e = q(p[0]); if (e) e.onclick = function() { S.fmode = p[1]; render(); var d = $('rxFl'); if (d) d.open = true; }; });
   }
