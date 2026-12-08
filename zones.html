@@ -1201,7 +1201,7 @@ async function initZones() {
   function prod(id) { for (var i = 0; i < PR.length; i++) if (PR[i].id === id) return PR[i]; return PR[0]; }
   var S = { open: false, labels: false, an: { n: 30, p: 0, k: 0, s: 3, o: '' }, basis: 'product', punit: 'lbs', dens: 10.67, prod: 'corn', mode: '', method: 'range', low: 0, high: 0, avg: 0, spread: 20, cap: 15, dir: 1, step: 500, col: 'RATE', over: {}, sel: {}, fmode: 'sep', msg: '',
     year: (function() { var d = new Date(); return d.getFullYear() + (d.getMonth() >= 7 ? 1 : 0); })() };
-  var KEYS = ['soil', 'method', 'low', 'high', 'avg', 'spread', 'cap', 'dir', 'step', 'col', 'year', 'over', 'an', 'basis', 'punit', 'dens'];
+  var KEYS = ['soil', 'fx', 'method', 'low', 'high', 'avg', 'spread', 'cap', 'dir', 'step', 'col', 'year', 'over', 'an', 'basis', 'punit', 'dens'];
   var Zc = {}, layer = null, curId = null, tok = 0, box = null;
   function dec(st) { var s = String(st), i = s.indexOf('.'); return i < 0 ? 0 : s.length - i - 1; }
   function snap(v, st) { return Number((Math.round(v / st) * st).toFixed(dec(st) + 2)); }
@@ -1216,6 +1216,20 @@ async function initZones() {
     try { var o = JSON.parse(localStorage.getItem('agricast_rx_' + S.prod) || 'null'); if (o) KEYS.forEach(function(k) { if (k !== 'over' && k !== 'year' && o[k] != null) S[k] = o[k]; }); } catch (e) {}
   }
   function remember() { try { var o = {}; KEYS.forEach(function(k) { if (k !== 'over' && k !== 'year') o[k] = S[k]; }); localStorage.setItem('agricast_rx_' + S.prod, JSON.stringify(o)); } catch (e) {} }
+  var FXOK = ['soil', 'yg', 'nb', 'cr', 'score', 'mean', 'acres', 'avg', 'base', 'target', 'factor', 'low', 'high', 'zone', 'min', 'max', 'abs', 'round', 'floor', 'ceil', 'sqrt', 'pow', 'log', 'exp'], fxc = {};
+  function fx() { return S.fx || (S.fx = { expr: 'yg*nb - soil - cr', yg: 200, nb: 1.2, cr: 0 }); }
+  function fxCompile(e) {
+    e = String(e || '').trim(); if (!e) return null; if (fxc[e] !== undefined) return fxc[e];
+    var rest = e.replace(/[A-Za-z_][A-Za-z0-9_]*/g, function(w) { return FXOK.indexOf(w) >= 0 ? '' : '#'; }), f = null;
+    if (/^[-0-9+*/%().,<>=!&|?: ]*$/.test(rest)) { try { f = new Function('v', 'with(v){return (' + e + ');}'); } catch (err) { f = null; } }
+    fxc[e] = f; return f;
+  }
+  function fxRun(f, o) { var v = { min: Math.min, max: Math.max, abs: Math.abs, round: Math.round, floor: Math.floor, ceil: Math.ceil, sqrt: Math.sqrt, pow: Math.pow, log: Math.log, exp: Math.exp }; for (var k in o) v[k] = o[k]; try { return Number(f(v)); } catch (err) { return NaN; } }
+  function fxInputs() {
+    var X = fx(), f = fxCompile(X.expr), ok = !!f && isFinite(fxRun(f, { soil: 0, yg: X.yg, nb: X.nb, cr: X.cr, score: 0.5, mean: 0, acres: 1, avg: S.avg, base: 0, target: 0, factor: 0, low: S.low, high: S.high, zone: 1 }));
+    return '<label class="rxf" style="flex:1 1 100%"><span>FORMULA (rate per zone)</span><input id="rxFx" type="text" value="' + esc(X.expr) + '" autocapitalize="off" autocomplete="off" spellcheck="false"><i>' + (ok ? 'Variables: soil, yg, nb, cr, score (0 to 1), mean, acres, avg, base, target, factor, low, high. Functions: min, max, abs, round, sqrt, pow.' : '<span style="color:#ffd27a">Formula not understood. Check spelling and parentheses.</span>') + '</i></label>'
+      + inp('rxYg', 'YIELD GOAL (yg)', X.yg, 'bu/ac') + inp('rxNb', 'LBS PER BU (nb)', X.nb, 'lbs per bu') + inp('rxCr', 'CREDITS (cr)', X.cr, 'lbs/ac') + soilInputs();
+  }
   function sl() { return S.soil || (S.soil = { batch: '', an: '', target: 20, factor: 5, base: 0, min: 0, max: 200, depth: 12, conv: 'auto', avg: 0 }); }
   function sf(Q) { var on = Q.conv === 'on' || (Q.conv !== 'off' && /nitr|no3/i.test(Q.an || '')); return on ? (Q.depth > 0 ? Q.depth : 12) * 0.3 : 1; }
   function fertTip(r) {
@@ -1240,6 +1254,14 @@ async function initZones() {
     var raw;
     if (S.method === 'range') raw = t.map(function(v) { return S.low + v * (S.high - S.low); });
     else if (S.method === 'average') raw = t.map(function(v) { return S.avg * (1 + S.spread / 100 * (v - tb)); });
+    else if (S.method === 'formula') {
+      var Q2 = sl(), zm2 = ctx && window.soilZoneMeans && Q2.batch ? window.soilZoneMeans(ctx.fid, ctx.geo, Q2.batch, Q2.an) : null, cf2 = sf(Q2), X2 = fx(), fn2 = fxCompile(X2.expr);
+      raw = stats.map(function(s, i) {
+        var z = zm2 && zm2.zones[s.zone], v = z ? z.mean : (zm2 ? zm2.fieldMean : null), soil = (v === null || v === undefined) ? 0 : v * cf2;
+        var r = fn2 ? fxRun(fn2, { soil: soil, yg: X2.yg, nb: X2.nb, cr: X2.cr, score: t[i], mean: s.mean, acres: s.acres, avg: S.avg, base: Q2.base, target: Q2.target, factor: Q2.factor, low: S.low, high: S.high, zone: s.zone }) : NaN;
+        return isFinite(r) ? Math.min(Q2.max, Math.max(Q2.min, r)) : 0;
+      });
+    }
     else if (S.method === 'soil') {
       var Q = sl(), zm = ctx && window.soilZoneMeans ? window.soilZoneMeans(ctx.fid, ctx.geo, Q.batch, Q.an) : null;
       var cf = sf(Q), u = stats.map(function(s) { var z = zm && zm.zones[s.zone], v = z ? z.mean : (zm ? zm.fieldMean : null); if (v === null) return Q.base; return Q.base + Q.factor * (Q.target - v * cf); }), cl = function(x) { return Math.min(Q.max, Math.max(Q.min, x)); }, sh = 0;
@@ -1412,11 +1434,12 @@ async function initZones() {
     h += '<div style="color:#fff;font-size:14px;margin-bottom:4px;"><b>' + esc(f.name) + '</b> <span style="color:#6f9fc0;font-size:11px;">' + (ac(f) ? fmt(ac(f), 1) + ' ac' : '') + (Zrow ? ' · ' + Zrow.k + ' zones' : '') + '</span></div>';
     h += '<div class="rxr"><select id="rxMode">' + ms.map(function(m) { return '<option value="' + m + '"' + (m === S.mode ? ' selected' : '') + '>' + MODEL[m] + '</option>'; }).join('') + '</select><select id="rxProd">' + optsProd() + '</select></div>';
     h += fertBlock();
-    h += '<div class="rxr">' + ['range', 'average', 'auto', 'soil'].map(function(m) { return '<button data-m="' + m + '" class="' + (S.method === m ? 'on' : '') + '">' + (m === 'soil' ? 'SOIL TEST' : m.toUpperCase()) + '</button>'; }).join('') + '</div>';
-    h += '<div class="hint">' + (S.method === 'range' ? 'Set the lowest and highest rate. Zones spread between them by score.' : S.method === 'average' ? 'Hold the average. Spread sets how far the low and high zones swing (low to high, as % of average).' : S.method === 'soil' ? 'Rate = BASE + RATE PER UNIT × (TARGET − zone soil test), kept between MIN and MAX. Zones at or above target get the base rate. Zones with no samples use the field average test.' : 'Zones scale by how different they are, capped at a max swing, average held. Wide on fields with big contrast.') + '</div>';
+    h += '<div class="rxr">' + ['range', 'average', 'auto', 'soil', 'formula'].map(function(m) { return '<button data-m="' + m + '" class="' + (S.method === m ? 'on' : '') + '">' + (m === 'soil' ? 'SOIL TEST' : m.toUpperCase()) + '</button>'; }).join('') + '</div>';
+    h += '<div class="hint">' + (S.method === 'formula' ? 'Type your own formula. The result is the rate for each zone, kept between MIN and MAX in the soil panel below. Example for corn N: yg*nb - soil - cr. score is 0 for the lowest zone and 1 for the highest.' : S.method === 'range' ? 'Set the lowest and highest rate. Zones spread between them by score.' : S.method === 'average' ? 'Hold the average. Spread sets how far the low and high zones swing (low to high, as % of average).' : S.method === 'soil' ? 'Rate = BASE + RATE PER UNIT × (TARGET − zone soil test), kept between MIN and MAX. Zones at or above target get the base rate. Zones with no samples use the field average test.' : 'Zones scale by how different they are, capped at a max swing, average held. Wide on fields with big contrast.') + '</div>';
     h += '<div class="rxr">';
     if (S.method === 'range') h += inp('rxLow', 'LOW', S.low, unit()) + inp('rxHigh', 'HIGH', S.high, unit()) + inp('rxAvg', 'BASE (flat)', S.avg, unit());
     else if (S.method === 'average') h += inp('rxAvg', 'AVERAGE', S.avg, unit()) + inp('rxSpr', 'SPREAD %', S.spread, 'low→high');
+    else if (S.method === 'formula') h += fxInputs();
     else if (S.method === 'soil') h += soilInputs();
     else h += inp('rxAvg', 'AVERAGE', S.avg, unit()) + inp('rxCap', 'MAX SWING ±%', S.cap, 'cap');
     h += inp('rxStep', 'ROUND TO', S.step, 'monitor step') + '</div>';
@@ -1517,6 +1540,8 @@ async function initZones() {
     q('rxShare').onclick = function() { doExport(true); };
     q('rxDl').onclick = function() { doExport(false); };
     q('rxSave').onclick = savePlan;
+    [['rxYg', 'yg'], ['rxNb', 'nb'], ['rxCr', 'cr']].forEach(function(p) { var e = q(p[0]); if (e) e.oninput = e.onchange = function() { var v = parseFloat(this.value); fx()[p[1]] = isFinite(v) ? v : 0; refresh(); }; });
+    if (q('rxFx')) q('rxFx').onchange = function() { fx().expr = this.value; render(); };
     [['rxFSep', 'sep'], ['rxFOne', 'one']].forEach(function(p) { var e = q(p[0]); if (e) e.onclick = function() { S.fmode = p[1]; render(); var d = $('rxFl'); if (d) d.open = true; }; });
   }
   var btok = 0;
