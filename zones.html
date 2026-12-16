@@ -1656,7 +1656,7 @@ async function initZones() {
         polys.forEach(function(p) {
           var d = '', bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
           p.pl.forEach(function(rg) { rg.forEach(function(ring) {
-            var st = Math.max(1, Math.floor(ring.length / 600));
+            var st = Math.max(1, Math.floor(ring.length / 120));
             for (var j = 0; j < ring.length; j += st) { var x = ox + (ring[j][0] - mnx) * kx * sc, y = oy + (mxy - ring[j][1]) * sc; d += (j === 0 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1); if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
             d += 'Z';
           }); });
