@@ -1255,7 +1255,7 @@ async function initZones() {
     if (S.method === 'range') raw = t.map(function(v) { return S.low + v * (S.high - S.low); });
     else if (S.method === 'average') raw = t.map(function(v) { return S.avg * (1 + S.spread / 100 * (v - tb)); });
     else if (S.method === 'formula') {
-      var Q2 = sl(), zm2 = ctx && window.soilZoneMeans && Q2.batch && !fx().nosoil ? window.soilZoneMeans(ctx.fid, ctx.geo, Q2.batch, Q2.an) : null, cf2 = sf(Q2), X2 = fx(), fn2 = fxCompile(X2.expr);
+      var Q2 = sl(), zm2 = ctx && ctx.zm !== undefined ? ctx.zm : (ctx && window.soilZoneMeans && Q2.batch && !fx().nosoil ? window.soilZoneMeans(ctx.fid, ctx.geo, Q2.batch, Q2.an) : null), cf2 = sf(Q2), X2 = fx(), fn2 = fxCompile(X2.expr);
       raw = stats.map(function(s, i) {
         var z = zm2 && zm2.zones[s.zone], v = z ? z.mean : (zm2 ? zm2.fieldMean : null), soil = (v === null || v === undefined) ? 0 : v * cf2;
         var r = fn2 ? fxRun(fn2, { soil: soil, yg: X2.yg, nb: X2.nb, cr: X2.cr, score: t[i], mean: s.mean, acres: s.acres, avg: S.avg, base: Q2.base, target: Q2.target, factor: Q2.factor, low: S.low, high: S.high, zone: s.zone }) : NaN;
@@ -1263,7 +1263,7 @@ async function initZones() {
       });
     }
     else if (S.method === 'soil') {
-      var Q = sl(), zm = ctx && window.soilZoneMeans ? window.soilZoneMeans(ctx.fid, ctx.geo, Q.batch, Q.an) : null;
+      var Q = sl(), zm = ctx && ctx.zm !== undefined ? ctx.zm : (ctx && window.soilZoneMeans ? window.soilZoneMeans(ctx.fid, ctx.geo, Q.batch, Q.an) : null);
       var cf = sf(Q), u = stats.map(function(s) { var z = zm && zm.zones[s.zone], v = z ? z.mean : (zm ? zm.fieldMean : null); if (v === null) return Q.base; return Q.base + Q.factor * (Q.target - v * cf); }), cl = function(x) { return Math.min(Q.max, Math.max(Q.min, x)); }, sh = 0;
       if (Q.avg > 0 && A > 0) { var b0 = -10000, b1 = 10000, bk, bm, bs; for (bk = 0; bk < 50; bk++) { bm = (b0 + b1) / 2; bs = 0; stats.forEach(function(s, i) { bs += s.acres * cl(u[i] + bm); }); if (bs / A < Q.avg) b0 = bm; else b1 = bm; } sh = (b0 + b1) / 2; }
       raw = u.map(function(x) { return cl(x + sh); });
@@ -1448,7 +1448,7 @@ async function initZones() {
     h += '<div id="rxSum"></div><div id="rxTbl"></div>';
     var fl = fields.filter(function(x) { return inFarm(x) && x.boundary && (zmodes[x.id] || []).indexOf(S.mode) >= 0; }).sort(function(a, b) { return String(a.name).toLowerCase() < String(b.name).toLowerCase() ? -1 : 1; });
     var nsel = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length;
-    h += '<details id="rxFl"><summary>FIELDS TO EXPORT (<span id="rxN">' + nsel + '</span>) — tap to pick several</summary><div class="rxr"><button id="rxAll">ALL ' + fl.length + '</button><button id="rxOne">JUST THIS FIELD</button></div>'
+    h += '<details id="rxFl"><summary>MULTIPLE FIELDS (<span id="rxN">' + nsel + '</span>) — tap here to pick fields or ALL</summary><div class="rxr"><button id="rxAll">ALL ' + fl.length + '</button><button id="rxOne">JUST THIS FIELD</button></div>'
       + fl.map(function(x) { return '<label class="fl"><input type="checkbox" data-f="' + x.id + '"' + (S.sel[x.id] ? ' checked' : '') + '><span>' + esc(x.name) + '</span><span style="margin-left:auto;color:#6f9fc0;">' + (ac(x) ? fmt(ac(x), 0) + ' ac' : '') + '</span></label>'; }).join('') + '</details>';
     h += '<div id="rxBulk"></div>';
     if (nsel > 1) h += '<div class="rxr"><button id="rxFSep" class="' + (S.fmode === 'one' ? '' : 'on') + '">SEPARATE FILES</button><button id="rxFOne" class="' + (S.fmode === 'one' ? 'on' : '') + '">ONE COMBINED FILE</button></div><div class="hint">' + (S.fmode === 'one' ? 'One shapefile with every selected field\'s zones. The FIELD column tells them apart.' : 'One shapefile per field, all in a single zip.') + '</div>';
@@ -1535,8 +1535,8 @@ async function initZones() {
     q('rxLbl').onclick = function() { S.labels = !S.labels; this.textContent = S.labels ? 'LABELS: ON' : 'LABELS: OFF'; refresh(); };
     q('rxLn').onclick = function() { S.lines = S.lines === false; this.textContent = S.lines === false ? 'LINES: OFF' : 'LINES: ON'; refresh(); };
     q('rxDir').onclick = function() { S.dir = -S.dir; this.textContent = S.dir > 0 ? 'HIGH ZONES GET MORE ▲' : 'HIGH ZONES GET LESS ▼'; refresh(); };
-    Array.prototype.forEach.call(box.querySelectorAll('input[data-f]'), function(c) { c.onchange = function() { S.sel[c.getAttribute('data-f')] = c.checked; var f = fields.filter(function(x) { return x.id === c.getAttribute('data-f'); })[0]; if (c.checked && f) loadZ(f, S.mode); bulkTbl(); $('rxN').textContent = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length; }; });
-    q('rxAll').onclick = function() { fields.forEach(function(x) { if (inFarm(x) && x.boundary && (zmodes[x.id] || []).indexOf(S.mode) >= 0) { S.sel[x.id] = true; loadZ(x, S.mode); } }); var d = $('rxFl').open; render(); $('rxFl').open = true; };
+    Array.prototype.forEach.call(box.querySelectorAll('input[data-f]'), function(c) { c.onchange = function() { S.sel[c.getAttribute('data-f')] = c.checked; var f = fields.filter(function(x) { return x.id === c.getAttribute('data-f'); })[0]; bulkTbl(); $('rxN').textContent = Object.keys(S.sel).filter(function(k) { return S.sel[k]; }).length; }; });
+    q('rxAll').onclick = function() { fields.forEach(function(x) { if (inFarm(x) && x.boundary && (zmodes[x.id] || []).indexOf(S.mode) >= 0) { S.sel[x.id] = true; } }); var d = $('rxFl').open; render(); $('rxFl').open = true; };
     q('rxOne').onclick = function() { var f = curField(); S.sel = {}; if (f) S.sel[f.id] = true; var d = $('rxFl').open; render(); $('rxFl').open = true; };
     q('rxShare').onclick = function() { doExport(true); };
     q('rxDl').onclick = function() { doExport(false); };
@@ -1546,18 +1546,31 @@ async function initZones() {
     if (q('rxFx')) q('rxFx').onchange = function() { fx().expr = this.value; render(); };
     [['rxFSep', 'sep'], ['rxFOne', 'one']].forEach(function(p) { var e = q(p[0]); if (e) e.onclick = function() { S.fmode = p[1]; render(); var d = $('rxFl'); if (d) d.open = true; }; });
   }
-  var btok = 0;
+  var btok = 0, bl = {};
+  function bulkZk() { var Q = sl(); return ((S.method === 'soil' || (S.method === 'formula' && !fx().nosoil)) && Q.batch) ? Q.batch + '|' + Q.an : ''; }
+  async function bulkInfo(f, zk) {
+    var key = f.id + '|' + S.mode, e = bl[key];
+    if (e && (!zk || e.zm[zk] !== undefined)) return e;
+    var cur = curField(), row = null;
+    if (zk || (cur && cur.id === f.id)) row = (cur && cur.id === f.id) ? await loadZ(f, S.mode) : await window.zoneDbLoad(f.id, S.mode);
+    else { var r = await supa.from('field_zones').select('k,stats').eq('field_id', f.id).eq('mode', S.mode).order('created_at', { ascending: false }).limit(1); row = r && r.data && r.data[0] ? r.data[0] : null; }
+    if (!row || !row.stats || !row.stats.length) return null;
+    if (!e) e = bl[key] = { k: row.k, stats: row.stats, zm: {} };
+    if (zk && window.soilZoneMeans && row.geojson) { try { if (window.soilEnsure) await window.soilEnsure(f.id); } catch (er) {} var Q = sl(); e.zm[zk] = window.soilZoneMeans(f.id, row.geojson, Q.batch, Q.an) || null; }
+    return e;
+  }
   async function bulkTbl() {
     var el = $('rxBulk'); if (!el) return;
     var ids = Object.keys(S.sel).filter(function(k) { return S.sel[k]; });
     if (ids.length < 2) { el.innerHTML = ''; return; }
-    var my = ++btok; if (!el.innerHTML) el.innerHTML = '<div class="hint">Loading ' + ids.length + ' fields…</div>';
+    var my = ++btok, zk = bulkZk(); if (!el.innerHTML) el.innerHTML = '<div class="hint">Loading ' + ids.length + ' fields...</div>';
     var cur = curField(), out = [], gA = 0, gT = 0, miss = [];
     for (var i = 0; i < ids.length; i++) {
       var f = fields.filter(function(x) { return x.id === ids[i]; })[0]; if (!f) continue;
-      var row = await loadZ(f, S.mode); if (my !== btok) return;
-      if (!row || !row.geojson || !row.stats || !row.stats.length) { miss.push(f.name); continue; }
-      var rows = calc(row.stats, !!(cur && f.id === cur.id), { fid: f.id, geo: row.geojson }), s = sum(rows);
+      var e = await bulkInfo(f, zk); if (my !== btok) return;
+      var pe = $('rxBulk'); if (pe && pe.innerHTML.indexOf('Loading') === 5 || (pe && pe.innerHTML.indexOf('>Loading') >= 0)) pe.innerHTML = '<div class="hint">Loading ' + (i + 1) + ' of ' + ids.length + '...</div>';
+      if (!e) { miss.push(f.name); continue; }
+      var rows = calc(e.stats, !!(cur && f.id === cur.id), { fid: f.id, zm: zk ? e.zm[zk] : null }), s = sum(rows);
       gA += s.A; gT += s.T; out.push({ n: f.name, s: s });
     }
     if (my !== btok) return; el = $('rxBulk'); if (!el) return;
@@ -1590,35 +1603,45 @@ async function initZones() {
   }
   async function build() {
     var P = prod(S.prod), ids = selIds(), cur = curField(), items = [], csv = ['Field,Zone,Zone name,Acres,Rate,Unit,Product,Rate x acres' + (isF() ? ',' + ['N', 'P2O5', 'K2O', 'S'].concat(others().map(function(x) { return x.k; })).map(function(k) { return k + ' lbs/ac'; }).join(',') : '')], used = {}, miss = 0, col = (S.col || 'RATE').replace(/[^A-Za-z0-9_]/g, '').slice(0, 10) || 'RATE';
+    var parts = [], nf = 0;
+    function flushItems() {
+      if (!items.length) return;
+      var its = items; items = []; nf += its.length;
+      if (S.fmode === 'one' && its.length > 1) {
+        var allF = [], allR = [];
+        its.forEach(function(it) { it.fc.features.forEach(function(ft) { allF.push(ft); }); it.rows.forEach(function(r) { allR.push(r); }); });
+        its = [{ base: 'Rx_' + pl + '_' + S.year + '_' + its.length + 'fields', fc: { type: 'FeatureCollection', features: allF }, cols: its[0].cols, rows: allR }];
+      }
+      parts.push({ blob: window.zoneRxZip(its, '', ''), name: its.length === 1 ? its[0].base + '.zip' : 'Rx_' + pl + '_' + S.year + '_' + its.length + 'fields.zip' });
+    }
     var pl = isF() ? 'Fert_' + gradeStr() : P.label.replace(/[^A-Za-z0-9]+/g, ''), pname = isF() ? 'Fert ' + gradeStr() : P.label, nn = ['N', 'P2O5', 'K2O', 'S'].concat(others().map(function(x) { return x.k; }));
     for (var i = 0; i < ids.length; i++) {
       var f = fields.filter(function(x) { return x.id === ids[i]; })[0]; if (!f) continue;
-      var row = await loadZ(f, S.mode); if (!row || !row.geojson || !row.stats || !row.stats.length) { miss++; continue; }
-      var rows = calc(row.stats, cur && f.id === cur.id, { fid: f.id, geo: row.geojson }), by = {}; rows.forEach(function(r) { by[r.zone] = r; });
+      var isCur = !!(cur && f.id === cur.id); msg('Building ' + (i + 1) + ' of ' + ids.length + '...'); var row = isCur ? await loadZ(f, S.mode) : await window.zoneDbLoad(f.id, S.mode); if (!isCur && window.soilEnsure) { try { await window.soilEnsure(f.id); } catch (er) {} } if (!row || !row.geojson || !row.stats || !row.stats.length) { miss++; continue; }
+      var rows = calc(row.stats, isCur, { fid: f.id, geo: row.geojson }), by = {}; rows.forEach(function(r) { by[r.zone] = r; });
       var fn = String(f.name).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'field', base = fn + '_' + pl + '_RX_' + S.year;
       if (used[base]) { used[base]++; base += '_' + used[base]; } else used[base] = 1;
       var fc = row.geojson, data = fc.features.map(function(ft) { var r = by[ft.properties.zone]; var rv = r ? r.rate : S.avg, row = [outRate(rv).toFixed(2), pname, outUnit(), ft.properties.zone, r ? r.name : '', f.name, (r ? r.acres : 0).toFixed(2), S.year]; if (isF()) { var dd = deliver(toL(rv)); nn.forEach(function(k) { row.push((dd[k] || 0).toFixed(2)); }); } return row; });
       items.push({ base: base, fc: fc, cols: [[col, 'N', 12, 2], ['PRODUCT', 'C', 24, 0], ['UNIT', 'C', 14, 0], ['ZONE', 'N', 4, 0], ['ZONE_NAME', 'C', 12, 0], ['FIELD', 'C', 32, 0], ['ACRES', 'N', 12, 2], ['YEAR', 'N', 4, 0]].concat(isF() ? nn.map(function(k) { return [k + '_LBS', 'N', 12, 2]; }) : []), rows: data });
+      if (items.length >= 8) flushItems();
       rows.forEach(function(r) { csv.push([JSON.stringify(f.name), r.zone, JSON.stringify(r.name), r.acres.toFixed(2), outRate(r.rate).toFixed(2), outUnit(), JSON.stringify(pname), (outRate(r.rate) * r.acres).toFixed(1)].concat(isF() ? (function() { var d = deliver(toL(r.rate)); return nn.map(function(k) { return (d[k] || 0).toFixed(2); }); })() : []).join(',')); });
     }
-    var nf = items.length;
-    if (S.fmode === 'one' && items.length > 1) {
-      var allF = [], allR = [];
-      items.forEach(function(it) { it.fc.features.forEach(function(ft) { allF.push(ft); }); it.rows.forEach(function(r) { allR.push(r); }); });
-      items = [{ base: 'Rx_' + pl + '_' + S.year + '_' + items.length + 'fields', fc: { type: 'FeatureCollection', features: allF }, cols: items[0].cols, rows: allR }];
-    }
-    if (!items.length) throw new Error('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to export.');
-    var name = items.length === 1 ? items[0].base + '.zip' : 'Rx_' + pl + '_' + S.year + '_' + items.length + 'fields.zip';
-    return { blob: window.zoneRxZip(items, '', ''), name: name, n: nf, miss: miss };
+    flushItems();
+    if (!parts.length) throw new Error('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to export.');
+    if (parts.length > 1) parts.forEach(function(p, i) { p.name = 'Rx_' + pl + '_' + S.year + '_part' + (i + 1) + 'of' + parts.length + '.zip'; });
+    return { parts: parts, n: nf, miss: miss };
   }
   async function doExport(share) {
     try {
-      msg('Building…'); var b = await build(), done = false;
+      msg('Building...'); var b = await build(), done = false, names = b.parts.map(function(p) { return p.name; }).join(', ');
       if (share && window.File && navigator.canShare) {
-        var file = new File([b.blob], b.name, { type: 'application/zip' });
-        if (navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: b.name }); done = true; msg('Shared ' + b.name); } catch (e) { if (e && e.name === 'AbortError') { msg('Share cancelled.'); return; } } }
+        var files = b.parts.map(function(p) { return new File([p.blob], p.name, { type: 'application/zip' }); });
+        if (navigator.canShare({ files: files })) { try { await navigator.share({ files: files, title: files[0].name }); done = true; msg('Shared ' + files.length + ' file' + (files.length > 1 ? 's' : '') + ' (' + b.n + ' fields).'); } catch (e) { if (e && e.name === 'AbortError') { msg('Share cancelled.'); return; } } }
       }
-      if (!done) { var a = document.createElement('a'); a.href = URL.createObjectURL(b.blob); a.download = b.name; document.body.appendChild(a); a.click(); a.remove(); msg('Downloaded ' + b.name + ' (' + b.n + ' field' + (b.n > 1 ? 's' : '') + ')' + (b.miss ? ' · ' + b.miss + ' skipped (no zones)' : '')); }
+      if (!done) {
+        for (var i = 0; i < b.parts.length; i++) { var a = document.createElement('a'); a.href = URL.createObjectURL(b.parts[i].blob); a.download = b.parts[i].name; document.body.appendChild(a); a.click(); a.remove(); await new Promise(function(r) { setTimeout(r, 700); }); }
+        msg('Downloaded ' + b.parts.length + ' file' + (b.parts.length > 1 ? 's' : '') + ' (' + b.n + ' field' + (b.n > 1 ? 's' : '') + '): ' + names + (b.parts.length > 1 ? '. If your browser asks, allow multiple downloads.' : '') + (b.miss ? ' - ' + b.miss + ' skipped (no zones)' : ''));
+      }
       remember();
     } catch (e) { msg('Could not build: ' + (e && e.message || e)); }
   }
@@ -1637,7 +1660,7 @@ async function initZones() {
   function openRx() {
     css(); if (!box) { box = document.createElement('div'); box.id = 'rxBox'; document.body.appendChild(box); }
     blendsSync(); if (window.soilClose) try { window.soilClose(); } catch (e) {}
-    S.open = true; box.style.display = 'block'; var f = curField(); curId = f ? f.id : null; S.sel = {}; S.msg = '';
+    bl = {}; S.open = true; box.style.display = 'block'; var f = curField(); curId = f ? f.id : null; S.sel = {}; S.msg = '';
     if (f) { var ms = modesOf(f); if (ms.indexOf(S.mode) < 0) S.mode = (ms.indexOf('blend') >= 0 ? 'blend' : ms[0]) || ''; if (!S.__init) { defaults(); S.__init = true; } }
     switchTo(true);
   }
