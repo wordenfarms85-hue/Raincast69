@@ -1454,7 +1454,7 @@ async function initZones() {
     if (nsel > 1) h += '<div class="rxr"><button id="rxFSep" class="' + (S.fmode === 'one' ? '' : 'on') + '">SEPARATE FILES</button><button id="rxFOne" class="' + (S.fmode === 'one' ? 'on' : '') + '">ONE COMBINED FILE</button></div><div class="hint">' + (S.fmode === 'one' ? 'One shapefile with every selected field\'s zones. The FIELD column tells them apart.' : 'One shapefile per field, all in a single zip.') + '</div>';
     h += '<details><summary>FILE OPTIONS</summary><div class="rxr">' + '<label class="rxf"><span>RATE COLUMN NAME</span><input id="rxCol" type="text" value="' + esc(S.col) + '" maxlength="10" autocapitalize="off"><i>RATE works for most monitors; rename if yours asks</i></label>'
       + '<label class="rxf"><span>YEAR</span><input id="rxYear" type="number" inputmode="numeric" value="' + S.year + '"></label></div></details>';
-    h += '<div class="rxr"><button id="rxShare" class="go">SHARE FILE</button><button id="rxDl">DOWNLOAD</button><button id="rxSave">SAVE PLAN</button></div><div id="rxMsg" class="hint">' + esc(S.msg) + '</div>';
+    h += '<div class="rxr"><button id="rxShare" class="go">SHARE FILE</button><button id="rxDl">DOWNLOAD</button><button id="rxSave">SAVE PLAN</button><button id="rxRep">REPORT</button></div><div id="rxMsg" class="hint">' + esc(S.msg) + '</div>';
     box.innerHTML = h; box.className = S.min ? 'min' : '';
     wire(); refresh();
   }
@@ -1541,6 +1541,7 @@ async function initZones() {
     q('rxShare').onclick = function() { doExport(true); };
     q('rxDl').onclick = function() { doExport(false); };
     q('rxSave').onclick = savePlan;
+    q('rxRep').onclick = doReport;
     [['rxYg', 'yg'], ['rxNb', 'nb'], ['rxCr', 'cr'], ['rxFLo', 'lo'], ['rxFHi', 'hi']].forEach(function(p) { var e = q(p[0]); if (e) e.oninput = e.onchange = function() { var v = parseFloat(this.value); fx()[p[1]] = isFinite(v) ? v : 0; refresh(); }; });
     if (q('rxFSoil')) q('rxFSoil').onclick = function() { fx().nosoil = !fx().nosoil; render(); };
     if (q('rxFx')) q('rxFx').onchange = function() { fx().expr = this.value; render(); };
@@ -1630,6 +1631,59 @@ async function initZones() {
     if (!parts.length) throw new Error('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to export.');
     if (parts.length > 1) parts.forEach(function(p, i) { p.name = 'Rx_' + pl + '_' + S.year + '_part' + (i + 1) + 'of' + parts.length + '.zip'; });
     return { parts: parts, n: nf, miss: miss };
+  }
+  async function doReport() {
+    var w = null; try { w = window.open('', '_blank'); } catch (e) {}
+    try {
+      var P = prod(S.prod), ids = selIds(), cur = curField(), secs = [], gA = 0, gT = 0, lo = 1e18, hi = -1e18, miss = 0;
+      var pname = isF() ? 'Fert ' + gradeStr() : P.label;
+      for (var i = 0; i < ids.length; i++) {
+        var f = fields.filter(function(x) { return x.id === ids[i]; })[0]; if (!f) continue;
+        msg('Report: field ' + (i + 1) + ' of ' + ids.length + '...');
+        var isCur = !!(cur && f.id === cur.id), row = isCur ? await loadZ(f, S.mode) : await window.zoneDbLoad(f.id, S.mode);
+        if (!isCur && window.soilEnsure) { try { await window.soilEnsure(f.id); } catch (er) {} }
+        if (!row || !row.geojson || !row.stats || !row.stats.length) { miss++; continue; }
+        var rows = calc(row.stats, isCur, { fid: f.id, geo: row.geojson }), by = {}; rows.forEach(function(r) { by[r.zone] = r; });
+        var s = sum(rows); gA += s.A; gT += s.T; if (s.lo < lo) lo = s.lo; if (s.hi > hi) hi = s.hi;
+        var mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9, polys = [];
+        row.geojson.features.forEach(function(ft) {
+          var g = ft.geometry, pl = !g ? [] : (g.type === 'Polygon' ? [g.coordinates] : (g.type === 'MultiPolygon' ? g.coordinates : []));
+          polys.push({ zone: ft.properties.zone, pl: pl });
+          pl.forEach(function(rg) { rg.forEach(function(ring) { ring.forEach(function(c) { if (c[0] < mnx) mnx = c[0]; if (c[0] > mxx) mxx = c[0]; if (c[1] < mny) mny = c[1]; if (c[1] > mxy) mxy = c[1]; }); }); });
+        });
+        var kx = Math.cos((mny + mxy) / 2 * Math.PI / 180), W = 560, H = 420, sc = Math.min(W / Math.max(1e-9, (mxx - mnx) * kx), H / Math.max(1e-9, mxy - mny));
+        var ox = (W - (mxx - mnx) * kx * sc) / 2, oy = (H - (mxy - mny) * sc) / 2, feats = [];
+        polys.forEach(function(p) {
+          var d = '', bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
+          p.pl.forEach(function(rg) { rg.forEach(function(ring) {
+            var st = Math.max(1, Math.floor(ring.length / 600));
+            for (var j = 0; j < ring.length; j += st) { var x = ox + (ring[j][0] - mnx) * kx * sc, y = oy + (mxy - ring[j][1]) * sc; d += (j === 0 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1); if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+            d += 'Z';
+          }); });
+          var r = by[p.zone]; feats.push({ d: d, zone: p.zone, rate: r ? r.rate : null, cx: (bx0 + bx1) / 2, cy: (by0 + by1) / 2 });
+        });
+        secs.push({ name: f.name, s: s, rows: rows.slice().sort(function(a, b) { return a.zone - b.zone; }), feats: feats, W: W, H: H });
+      }
+      if (!secs.length) { if (w) w.close(); msg('No saved ' + (MODEL[S.mode] || S.mode) + ' zones to report on.'); return; }
+      var o = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agricast Rx Report</title><style>body{font-family:Arial,sans-serif;color:#111;margin:18px;max-width:760px}h1{margin:0;font-size:22px}h2{margin:0 0 6px;font-size:17px}.sub{color:#555;font-size:12px;margin:2px 0 12px}.tot{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.tot div{border:1px solid #bbb;border-radius:6px;padding:6px 12px}.tot b{display:block;font-size:17px}.tot span{font-size:10px;color:#666}.leg{height:12px;border:1px solid #888;border-radius:3px;width:300px}.ll{display:flex;justify-content:space-between;width:300px;font-size:11px;color:#444}table{border-collapse:collapse;width:100%;font-size:12px;margin:6px 0}th,td{border-bottom:1px solid #ddd;padding:3px 6px;text-align:left}th{background:#f1f1f1}.sec{page-break-inside:avoid;margin-top:22px;border-top:2px solid #222;padding-top:10px}svg{width:100%;max-width:560px;height:auto;background:#f4f4f0;border:1px solid #bbb}button{padding:8px 16px;font-size:14px}@media print{.np{display:none}}</style></head><body>';
+      o += '<div class="np" style="text-align:right"><button onclick="window.print()">Print / Save as PDF</button></div>';
+      o += '<h1>Agricast Rx Report</h1><div class="sub">' + esc(pname) + ' &middot; ' + esc(S.method) + ' method &middot; ' + esc(S.year) + ' &middot; ' + esc(new Date().toLocaleDateString()) + '</div>';
+      o += '<div class="tot"><div><b>' + secs.length + '</b><span>FIELDS</span></div><div><b>' + fmt(gA, 1) + '</b><span>ACRES</span></div><div><b>' + fr(gA > 0 ? gT / gA : 0) + ' ' + esc(unit()) + '</b><span>AVERAGE RATE</span></div><div><b>' + esc(totalText(gT)) + '</b><span>TOTAL USE</span></div></div>';
+      var gr = []; for (var q = 0; q <= 10; q++) gr.push(rcol(q / 10, 0, 1)); o += '<div class="leg" style="background:linear-gradient(to right,' + gr.join(',') + ')"></div><div class="ll"><span>' + fr(lo) + '</span><span>' + esc(unit()) + '</span><span>' + fr(hi) + '</span></div>';
+      secs.forEach(function(c) {
+        o += '<div class="sec"><h2>' + esc(c.name) + '</h2><div class="sub">' + fmt(c.s.A, 1) + ' ac &middot; avg ' + fr(c.s.avg) + ' ' + esc(unit()) + ' &middot; range ' + fr(c.s.lo) + ' to ' + fr(c.s.hi) + ' &middot; total ' + esc(totalText(c.s.T)) + '</div>';
+        o += '<svg viewBox="0 0 ' + c.W + ' ' + c.H + '">';
+        c.feats.forEach(function(ft) { o += '<path d="' + ft.d + '" fill="' + (ft.rate == null ? '#999' : rcol(ft.rate, lo, hi)) + '" stroke="#0b1220" stroke-width="0.8" fill-rule="evenodd"/>'; });
+        if (c.feats.length <= 40) c.feats.forEach(function(ft) { o += '<text x="' + ft.cx.toFixed(1) + '" y="' + ft.cy.toFixed(1) + '" font-size="11" text-anchor="middle" fill="#000" stroke="#fff" stroke-width="2.5" paint-order="stroke">' + esc(ft.zone) + '</text>'; });
+        o += '</svg><table><tr><th>ZONE</th><th>NAME</th><th>ACRES</th><th>RATE (' + esc(unit()) + ')</th><th>TOTAL USE</th></tr>';
+        c.rows.forEach(function(r) { o += '<tr><td>' + esc(r.zone) + '</td><td>' + esc(r.name) + '</td><td>' + fmt(r.acres, 1) + '</td><td>' + fr(r.rate) + '</td><td>' + esc(totalText(r.rate * r.acres)) + '</td></tr>'; });
+        o += '<tr><th colspan="2">FIELD TOTAL</th><th>' + fmt(c.s.A, 1) + '</th><th>' + fr(c.s.avg) + '</th><th>' + esc(totalText(c.s.T)) + '</th></tr></table></div>';
+      });
+      if (miss) o += '<div class="sub">' + miss + ' selected field(s) skipped (no saved zones).</div>';
+      o += '<div class="sub" style="margin-top:20px">Generated by Agricast.farm</div></body></html>';
+      if (w) { w.document.open(); w.document.write(o); w.document.close(); msg('Report opened in a new tab.'); }
+      else { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([o], { type: 'text/html' })); a.download = 'Rx_Report_' + S.year + '.html'; document.body.appendChild(a); a.click(); a.remove(); msg('Report downloaded - open it and tap Print / Save as PDF.'); }
+    } catch (e) { if (w) try { w.close(); } catch (e2) {} msg('Could not build report: ' + (e && e.message || e)); }
   }
   async function doExport(share) {
     try {
